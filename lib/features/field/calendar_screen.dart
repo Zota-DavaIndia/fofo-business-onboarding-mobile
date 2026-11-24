@@ -15,7 +15,7 @@ import '../../core/widgets/submit.dart';
 import '../../core/widgets/widgets.dart';
 import '../leads/lead_detail_screen.dart';
 import 'day_plan_screen.dart';
-import 'field.dart' show monthKey;
+import 'field.dart' show Colleague, Relation, monthKey, teamProvider;
 import 'plan.dart';
 import 'store_screen.dart';
 
@@ -66,7 +66,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
         context,
         title: i.title,
         options: [
-          (i.done ? 'undo' : 'done', i.done ? 'Mark as not done' : 'Mark as done'),
+          if (i.canComplete) (i.done ? 'undo' : 'done', i.done ? 'Mark as not done' : 'Mark as done'),
           if (i.leadId != null) ('lead', 'Open the lead'),
           if (i.partnerId != null) ('store', 'Open the store'),
           ('delete', 'Delete'),
@@ -231,7 +231,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                 ListRow(
                   title: i.title,
                   dim: i.done,
-                  subtitle: [if (i.at != null) formatTime(i.at!), ?i.subtitle].join(' · '),
+                  subtitle: [
+                    [if (i.at != null) formatTime(i.at!), ?i.activityType, ?i.subtitle].join(' · '),
+                    if (i.assignedTo != null) 'For ${i.assignedTo}',
+                    if (i.assignedBy != null) 'From ${i.assignedBy}',
+                  ].join('\n'),
                   leading: IconTile(
                     _look(i.kind).$1,
                     color: c.accent,
@@ -239,7 +243,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                     size: 36,
                     iconSize: 18,
                   ),
-                  trailing: i.done ? StatusBadge('Done', tone: Tone.success) : null,
+                  trailing: i.done
+                      ? StatusBadge('Done', tone: Tone.success)
+                      : i.assignedTo != null
+                      ? StatusBadge('Assigned', tone: Tone.info)
+                      : null,
                   onTap: i.kind == CalendarKind.leave ? null : () => _tap(i),
                 ),
             ],
@@ -265,6 +273,10 @@ class _ActivityFormScreenState extends ConsumerState<ActivityFormScreen> with Fo
   final _topic = TextEditingController();
   final _notes = TextEditingController();
   DateTime? _at;
+  String? _type;
+
+  /// Someone in the user's team; null schedules it for the user.
+  Colleague? _for;
   final _err = <String, String>{};
 
   @override
@@ -289,6 +301,7 @@ class _ActivityFormScreenState extends ConsumerState<ActivityFormScreen> with Fo
   void _save() {
     setState(() {
       _err.clear();
+      if (_types.isNotEmpty && _type == null) _err['type'] = 'Choose a type.';
       if (_topic.text.trim().length < 2) _err['topic'] = 'Say what to do.';
       if (_at == null) _err['due_at'] = 'Choose when.';
     });
@@ -299,17 +312,27 @@ class _ActivityFormScreenState extends ConsumerState<ActivityFormScreen> with Fo
         '/activities',
         body: {
           'topic': _topic.text.trim(),
+          'type': ?_type,
+          'assigned_to': ?_for?.id,
           'due_at': isoWithOffset(_at!),
           'notes': notes.isEmpty ? null : notes,
           'lead_id': ?widget.leadId,
         },
       ),
-      done: 'Activity scheduled',
+      done: _for == null ? 'Activity scheduled' : 'Scheduled for ${_for!.name}',
     );
   }
 
+  List<String> get _types => ref.read(appConfigProvider).value?.field.activityTypes ?? const [];
+
   @override
   Widget build(BuildContext context) {
+    final types = ref.watch(appConfigProvider).value?.field.activityTypes ?? const <String>[];
+    // Managers can schedule for the people who report to them.
+    final reports = [
+      for (final c in ref.watch(teamProvider).value ?? const <Colleague>[])
+        if (c.relation == Relation.report) c,
+    ];
     return FormPage(
       title: 'Schedule activity',
       submitLabel: 'Schedule',
@@ -317,6 +340,22 @@ class _ActivityFormScreenState extends ConsumerState<ActivityFormScreen> with Fo
       onSubmit: _save,
       children: [
         if (widget.leadName != null) Text('For ${widget.leadName}', style: context.text.label),
+        if (types.isNotEmpty)
+          PickerField(
+            label: 'Type',
+            value: _type,
+            hint: 'Choose a type',
+            errorText: _e('type'),
+            onTap: () async {
+              final t = await showChoiceSheet<String>(
+                context,
+                title: 'Type',
+                options: [for (final t in types) (t, t)],
+                selected: _type,
+              );
+              if (t != null) setState(() => _type = t);
+            },
+          ),
         AppField(
           controller: _topic,
           label: 'Activity',
@@ -336,6 +375,25 @@ class _ActivityFormScreenState extends ConsumerState<ActivityFormScreen> with Fo
             if (d != null) setState(() => _at = d);
           },
         ),
+        if (reports.isNotEmpty)
+          PickerField(
+            label: 'Assign to',
+            value: _for?.name ?? 'Me',
+            hint: 'Me',
+            errorText: _e('assigned_to'),
+            onTap: () async {
+              final picked = await showChoiceSheet<int>(
+                context,
+                title: 'Assign to',
+                options: [
+                  (0, 'Me'),
+                  for (final r in reports) (r.id, [r.name, ?r.designation].join(' · ')),
+                ],
+                selected: _for?.id ?? 0,
+              );
+              if (picked != null) setState(() => _for = picked == 0 ? null : reports.firstWhere((r) => r.id == picked));
+            },
+          ),
         AppField(
           controller: _notes,
           label: 'Notes',

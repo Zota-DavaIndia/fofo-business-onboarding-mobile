@@ -99,6 +99,7 @@ class FieldOptions {
       ('accounts', 'Accounts'),
       ('other', 'Other'),
     ],
+    this.activityTypes = const [],
   });
 
   final List<(String, String)> stations;
@@ -109,6 +110,9 @@ class FieldOptions {
   /// A claim above this needs a receipt photo.
   final double receiptOver;
   final List<(String, String)> ticketCategories;
+
+  /// Kinds of activity HO lists on the CRM's Field rules page. Empty: the form asks for none.
+  final List<String> activityTypes;
 
   static List<(String, String)> _opts(Object? raw, List<(String, String)> fallback) {
     final out = <(String, String)>[
@@ -127,6 +131,7 @@ class FieldOptions {
       leaveTypes: _opts(j['leave_types'], d.leaveTypes),
       receiptOver: (j['expense_receipt_over'] as num?)?.toDouble() ?? d.receiptOver,
       ticketCategories: _opts(j['ticket_categories'], d.ticketCategories),
+      activityTypes: [for (final t in (j['activity_types'] as List? ?? const [])) '$t'],
     );
   }
 }

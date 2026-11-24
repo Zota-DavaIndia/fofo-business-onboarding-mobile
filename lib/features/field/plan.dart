@@ -313,6 +313,10 @@ class CalendarItem {
     this.partnerId,
     this.activityId,
     this.done = false,
+    this.activityType,
+    this.assignedTo,
+    this.assignedBy,
+    this.canComplete = false,
   });
 
   /// The local day, `YYYY-MM-DD`.
@@ -325,6 +329,18 @@ class CalendarItem {
   final int? partnerId;
   final int? activityId;
   final bool done;
+
+  /// An activity's kind, from HO's list.
+  final String? activityType;
+
+  /// Someone in the user's team doing an activity the user scheduled for them.
+  final String? assignedTo;
+
+  /// The manager who scheduled the user's activity.
+  final String? assignedBy;
+
+  /// Only the person doing an activity marks it done.
+  final bool canComplete;
 
   factory CalendarItem.fromJson(Map<String, dynamic> j) => CalendarItem(
     day: '${j['date']}',
@@ -343,6 +359,10 @@ class CalendarItem {
     partnerId: _int(j['partner_id']),
     activityId: _int(j['activity_id']),
     done: j['done'] == true,
+    activityType: str(j['activity_type']),
+    assignedTo: j['assigned_to'] is Map ? str((j['assigned_to'] as Map)['name']) : null,
+    assignedBy: j['assigned_by'] is Map ? str((j['assigned_by'] as Map)['name']) : null,
+    canComplete: j['can_complete'] == true,
   );
 }
 

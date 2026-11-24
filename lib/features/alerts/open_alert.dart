@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/widgets/form.dart';
+import '../field/calendar_screen.dart';
 import '../field/expenses_screen.dart';
 import '../field/leave_screen.dart';
 import '../field/tickets_screen.dart';
@@ -31,6 +32,8 @@ void openAlert(BuildContext context, {String? entity, int? entityId}) {
       pushForm<void>(context, const ExpensesScreen());
     case 'leave':
       pushForm<void>(context, const LeaveScreen());
+    case 'activity':
+      pushForm<void>(context, const CalendarScreen());
     default:
       final here = GoRouter.of(context).routerDelegate.currentConfiguration.uri.path;
       if (here != '/alerts') context.push('/alerts');

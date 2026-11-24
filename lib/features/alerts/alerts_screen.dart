@@ -20,6 +20,7 @@ class AlertsScreen extends ConsumerWidget {
   static AppIconData _icon(Alert a) => switch (a.entity) {
     'lead' => AppIcons.leads,
     'visit' => AppIcons.visit,
+    'activity' => AppIcons.calendar,
     'onboarding' => a.type.contains('payment') ? AppIcons.rupee : AppIcons.store,
     _ => AppIcons.bell,
   };
@@ -109,7 +110,7 @@ class AlertsScreen extends ConsumerWidget {
                           onTap: () {
                             if (!a.canOpen) {
                               showToast(context, a.note ?? "This isn't yours to open any more.");
-                            } else if (a.route != null || const {'ticket', 'expense', 'leave'}.contains(a.entity)) {
+                            } else if (a.route != null || const {'ticket', 'expense', 'leave', 'activity'}.contains(a.entity)) {
                               openAlert(context, entity: a.entity, entityId: a.entityId);
                             }
                             if (!a.read) markAlertRead(ref, a.id).ignore();
