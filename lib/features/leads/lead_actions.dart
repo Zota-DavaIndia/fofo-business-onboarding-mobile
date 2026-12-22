@@ -8,6 +8,7 @@ import '../../core/masters.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/form.dart';
+import '../../core/widgets/lists_pending.dart';
 import '../../core/widgets/partner_code.dart';
 import '../../core/widgets/skeleton.dart';
 import '../../core/widgets/submit.dart';
@@ -162,7 +163,8 @@ class _LogCallScreenState extends ConsumerState<LogCallScreen> with FormSubmit {
   @override
   Widget build(BuildContext context) {
     final connected = _outcome == 'connected';
-    final statuses = ref.watch(statusesProvider).value ?? const {};
+    final lists = ref.watch(statusesProvider);
+    final statuses = lists.value ?? const {};
     final reasons = switch (_disposition) {
       'not_interested' => statuses['NOT_INTERESTED']?.reasons,
       'invalid' => statuses['JUNK']?.reasons,
@@ -196,6 +198,10 @@ class _LogCallScreenState extends ConsumerState<LogCallScreen> with FormSubmit {
               _reason = null;
             }),
           ),
+        if (connected &&
+            (_disposition == 'not_interested' || _disposition == 'invalid') &&
+            (reasons ?? const []).isEmpty)
+          ListsPending(lists, onRetry: () => ref.invalidate(statusesProvider)),
         if (connected && reasons != null && reasons.isNotEmpty)
           ChoiceGroup<String>(
             label: 'Reason',

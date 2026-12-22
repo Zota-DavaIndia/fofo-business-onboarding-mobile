@@ -9,6 +9,8 @@ import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/form.dart';
+import '../../core/widgets/lists_pending.dart';
+import '../../core/widgets/month_grid.dart';
 import '../../core/widgets/page.dart';
 import '../../core/widgets/skeleton.dart';
 import '../../core/widgets/submit.dart';
@@ -29,37 +31,135 @@ String _range(Leave l) {
   return '$dates · $days';
 }
 
-/// Leave taken this year, the requests, and applying.
-class LeaveScreen extends ConsumerWidget {
+/// Leave taken this year, a month calendar with the leave days marked, the requests, and applying.
+class LeaveScreen extends ConsumerStatefulWidget {
   const LeaveScreen({super.key});
 
-  Future<void> _apply(BuildContext context, WidgetRef ref) async {
-    final saved = await pushForm<bool>(context, const ApplyLeaveScreen());
-    if (saved == true) ref.invalidate(leavesProvider);
+  @override
+  ConsumerState<LeaveScreen> createState() => _LeaveScreenState();
+}
+
+class _LeaveScreenState extends ConsumerState<LeaveScreen> {
+  late DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
+  DateTime _day = DateTime.now();
+
+  void _reload() {
+    ref.invalidate(leavesProvider);
+    ref.invalidate(leavesOfYearProvider);
   }
 
-  Future<void> _tap(BuildContext context, WidgetRef ref, Leave l) async {
+  Future<void> _apply() async {
+    final saved = await pushForm<bool>(context, const ApplyLeaveScreen());
+    if (saved == true) _reload();
+  }
+
+  AsyncValue<LeaveYear> _year(int year) =>
+      ref.watch(year == DateTime.now().year ? leavesProvider : leavesOfYearProvider(year));
+
+  /// The month's leave. Leave over New Year is listed under the year it starts in, so January looks at both.
+  List<AsyncValue<LeaveYear>> get _shown => [_year(_month.year), if (_month.month == 1) _year(_month.year - 1)];
+
+  static bool _covers(Leave l, DateTime d) =>
+      isoDay(l.from).compareTo(isoDay(d)) <= 0 && isoDay(l.to).compareTo(isoDay(d)) >= 0;
+
+  List<Widget> _calendar() {
+    final c = context.colors;
+    final shown = _shown;
+    final leaves = [
+      for (final y in shown)
+        for (final l in y.value?.items ?? const <Leave>[])
+          if (l.status != LeaveStatus.cancelled) l,
+    ];
+    final daysIn = DateTime(_month.year, _month.month + 1, 0).day;
+    final colors = {LeaveStatus.approved: c.success, LeaveStatus.pending: c.warning, LeaveStatus.rejected: c.danger};
+    final marks = <String, List<DayMark>>{};
+    for (var n = 1; n <= daysIn; n++) {
+      final d = DateTime(_month.year, _month.month, n);
+      final on = [
+        for (final l in leaves)
+          if (_covers(l, d)) (color: colors[l.status]!, label: '${l.typeLabel} leave, ${l.status.label}'),
+      ];
+      if (on.isNotEmpty) marks[isoDay(d)] = on;
+    }
+    final day = [
+      for (final l in leaves)
+        if (_covers(l, _day)) l,
+    ];
+    return [
+      MonthGrid(
+        month: _month,
+        selected: _day,
+        marks: marks,
+        onMonth: (m) => setState(() {
+          _month = m;
+          final now = DateTime.now();
+          _day = m.year == now.year && m.month == now.month ? now : m;
+        }),
+        onDay: (d) => setState(() => _day = d),
+      ),
+      Wrap(
+        spacing: Space.lg,
+        runSpacing: Space.xs,
+        children: [
+          for (final MapEntry(key: status, value: color) in colors.entries)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                MarkDot(color, size: 8),
+                const SizedBox(width: Space.xs),
+                Text(status.label, style: context.text.label),
+              ],
+            ),
+        ],
+      ),
+      SectionLabel(isoDay(_day) == isoDay(DateTime.now()) ? 'Today' : formatShortDay(_day)),
+      if (shown.any((y) => y.hasError && !y.hasValue))
+        AppCard(child: Text("Couldn't load this month's leave. Pull down to try again.", style: context.text.secondary))
+      else if (shown.any((y) => !y.hasValue))
+        const SkeletonScope(
+          label: 'Loading leave',
+          child: SkeletonRows(count: 1, lead: BoneLead.none),
+        )
+      else if (day.isEmpty)
+        AppCard(child: Text('No leave on this day.', style: context.text.secondary))
+      else
+        GroupedList(children: [for (final l in day) _row(l)]),
+    ];
+  }
+
+  Widget _row(Leave l) => ListRow(
+    title: _range(l),
+    subtitle: [l.typeLabel, l.reason, if (l.reviewNote != null) l.reviewNote!].join(' · '),
+    trailing: StatusBadge(l.status.label, tone: _tone(l.status)),
+    onTap: l.canCancel ? () => _tap(l) : null,
+  );
+
+  Future<void> _tap(Leave l) async {
     if (!l.canCancel) return;
     final pick = await showChoiceSheet<bool>(
       context,
       title: '${l.typeLabel} leave · ${_range(l)}',
       options: const [(true, 'Cancel this leave'), (false, 'Keep it')],
     );
-    if (pick != true || !context.mounted) return;
+    if (pick != true || !mounted) return;
     try {
       await ref.read(apiClientProvider).post<Object?>('/leaves/${l.id}/cancel');
-      ref.invalidate(leavesProvider);
-      if (context.mounted) showSaved(context, 'Leave cancelled');
+      if (!mounted) return;
+      _reload();
+      showSaved(context, 'Leave cancelled');
     } on ApiException catch (e) {
-      if (context.mounted) showSaveError(context, e);
+      if (mounted) showSaveError(context, e);
     }
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final data = ref.watch(leavesProvider);
     return PageBody(
-      onRefresh: () => ref.refresh(leavesProvider.future),
+      onRefresh: () {
+        _reload();
+        return ref.read(leavesProvider.future);
+      },
       header: PageHeader(
         'Leave',
         onBack: () => Navigator.of(context).maybePop(),
@@ -69,7 +169,7 @@ class LeaveScreen extends ConsumerWidget {
           color: context.colors.accent,
           background: context.colors.accentTint,
           alignment: Alignment.centerRight,
-          onTap: () => _apply(context, ref),
+          onTap: _apply,
         ),
       ),
       children: data.when(
@@ -119,26 +219,18 @@ class LeaveScreen extends ConsumerWidget {
               ],
             ],
           ),
+          const SectionLabel('Calendar'),
+          ..._calendar(),
           const SectionLabel('Requests'),
           if (y.items.isEmpty)
             MessageBlock(
               icon: AppIcons.leave,
               title: 'No leave this year',
               body: 'Apply here; your manager approves it in the CRM and you get an alert.',
-              action: AppButton(label: 'Apply for leave', onPressed: () => _apply(context, ref)),
+              action: AppButton(label: 'Apply for leave', onPressed: _apply),
             )
           else
-            GroupedList(
-              children: [
-                for (final l in y.items)
-                  ListRow(
-                    title: _range(l),
-                    subtitle: [l.typeLabel, l.reason, if (l.reviewNote != null) l.reviewNote!].join(' · '),
-                    trailing: StatusBadge(l.status.label, tone: _tone(l.status)),
-                    onTap: l.canCancel ? () => _tap(context, ref, l) : null,
-                  ),
-              ],
-            ),
+            GroupedList(children: [for (final l in y.items) _row(l)]),
         ],
       ),
     );
@@ -153,7 +245,8 @@ class ApplyLeaveScreen extends ConsumerStatefulWidget {
 }
 
 class _ApplyLeaveScreenState extends ConsumerState<ApplyLeaveScreen> with FormSubmit {
-  String? _type = 'casual';
+  /// Null until the user picks: the first of HO's types then.
+  String? _type;
   DateTime? _from;
   DateTime? _to;
   bool _half = false;
@@ -183,9 +276,10 @@ class _ApplyLeaveScreenState extends ConsumerState<ApplyLeaveScreen> with FormSu
         .toDouble();
   }
 
-  void _save() {
+  void _save(String? type) {
     setState(() {
       _err.clear();
+      if (type == null) _err['type'] = 'Choose the type.';
       if (_from == null) _err['from_date'] = 'Choose the first day.';
       if (_to == null) _err['to_date'] = 'Choose the last day.';
       if (_reason.text.trim().length < 3) _err['reason'] = 'Say why you need leave.';
@@ -196,7 +290,7 @@ class _ApplyLeaveScreenState extends ConsumerState<ApplyLeaveScreen> with FormSu
         '/leaves',
         body: {
           'client_uuid': _clientId,
-          'type': _type,
+          'type': type,
           'from_date': isoDay(_from!),
           'to_date': isoDay(_to!),
           'half_day': _oneDay && _half,
@@ -209,22 +303,27 @@ class _ApplyLeaveScreenState extends ConsumerState<ApplyLeaveScreen> with FormSu
 
   @override
   Widget build(BuildContext context) {
-    final opts = (ref.watch(appConfigProvider).value ?? const AppConfig()).field;
+    final config = ref.watch(appConfigProvider);
+    final types = config.value?.field.leaveTypes ?? const [];
+    final type = pickedOrFirst(_type, types);
     final now = DateTime.now();
     final first = now.subtract(const Duration(days: 7));
     return FormPage(
       title: 'Apply for leave',
       submitLabel: _days > 0 ? 'Apply · ${formatDays(_days)} ${_days == 1 ? 'day' : 'days'}' : 'Apply',
       submitting: submitting,
-      onSubmit: _save,
+      onSubmit: types.isEmpty ? null : () => _save(type),
       children: [
-        ChoiceGroup<String>(
-          label: 'Type',
-          options: opts.leaveTypes,
-          value: _type,
-          onChanged: (v) => setState(() => _type = v ?? _type),
-          errorText: fieldError('type'),
-        ),
+        if (types.isEmpty)
+          ListsPending(config, onRetry: () => ref.invalidate(appConfigProvider))
+        else
+          ChoiceGroup<String>(
+            label: 'Type',
+            options: types,
+            value: type,
+            onChanged: (v) => setState(() => _type = v ?? _type),
+            errorText: _e('type'),
+          ),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

@@ -22,10 +22,19 @@ mixin FormSubmit<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// The client saves go through. Customer forms use the customer's token.
   ApiClient get submitApi => ref.read(apiClientProvider);
 
-  /// Pops with `true`, or with [result] of what [save] returned.
+  /// Runs after a save went through, before the form closes.
+  Future<void> onSaved() async {}
+
+  /// Leaves the form after a save.
+  Future<void> closeForm(Object? result) async => Navigator.of(context).pop(result);
+
+  /// Pops with `true`, or with [result] of what [save] returned. [message] words the confirmation from what
+  /// [save] returned, instead of [done]. [offline] is shown instead of the usual message without a network.
   Future<void> submit(
     Future<Object?> Function(ApiClient api) save, {
     required String done,
+    String Function(Object? saved)? message,
+    String? offline,
     Object? Function(Object? saved)? result,
   }) async {
     FocusScope.of(context).unfocus();
@@ -35,10 +44,12 @@ mixin FormSubmit<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     });
     try {
       final saved = await save(submitApi);
+      await onSaved();
       if (!mounted) return;
-      showSaved(context, done);
-      Navigator.of(context).pop(result == null ? true : result(saved));
-    } on ApiException catch (e) {
+      showSaved(context, message?.call(saved) ?? done);
+      await closeForm(result == null ? true : result(saved));
+    } on ApiException catch (failed) {
+      final e = failed.isOffline && offline != null ? ApiException(offline) : failed;
       if (!mounted) return;
       setState(() => error = e);
       // A rule the server checks on a field this form has no place for (say "status") would

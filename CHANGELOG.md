@@ -4,6 +4,30 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-22
+
+### Added
+
+- Works without a network: leads, lead details, visits, the day plan and stores open with the last loaded data and say when it was saved.
+- A check-in made without a network is kept on the phone with its photo and location, shown as waiting to send, and sent when the network is back. If the CRM doesn't accept it, the app says why and lets you open it, try again or delete it.
+- Half-filled forms are kept on the phone and offered back when you open them again. ID numbers, account numbers and document photos are not kept.
+- A month calendar on the Leave screen, with leave days marked by status.
+- Push notifications for customers. Tapping one opens My store with fresh data.
+- When head office sets your password, the app asks you to choose your own before anything else.
+
+### Changed
+
+- Payment modes, licence forms and the lists for expenses, leave and tickets come only from the CRM. A form that can't load them says so and lets you try again.
+- The number of files on an expense claim follows the CRM's setting.
+- What you can see and do comes only from the permissions the CRM sends.
+- Signing out deletes everything the app kept on the phone for you, and warns first if a check-in hasn't been sent.
+- Check-out says it needs the network.
+
+### Fixed
+
+- The Reports tile shows on Home when Reports is your only field permission.
+- A second check-in at a store without leaving its screen is no longer taken for the first one.
+
 ## [1.3.0] - 2026-12-22
 
 ### Added

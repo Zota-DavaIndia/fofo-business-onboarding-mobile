@@ -18,6 +18,9 @@ class ApiException implements Exception {
   bool get isUnauthorized => status == 401;
   bool get isOffline => status == null;
 
+  /// No network, or the CRM itself is down: nothing was decided about the request.
+  bool get isUnreachable => status == null || status! >= 500;
+
   /// The record isn't this user's to open (moved to someone else) or no longer exists.
   bool get isNoAccess => status == 403 || status == 404;
 
@@ -41,17 +44,21 @@ typedef TokenReader = Future<String?> Function();
 /// Thin wrapper over Dio for the CRM API: base URL, auth header, app
 /// version header, envelope unwrapping and error mapping.
 class ApiClient {
-  ApiClient({required TokenReader token, required void Function() onUnauthorized, Dio? dio})
-    : _dio =
-          dio ??
-          Dio(
-            BaseOptions(
-              baseUrl: Env.apiBaseUrl,
-              connectTimeout: const Duration(seconds: 15),
-              receiveTimeout: const Duration(seconds: 30),
-              headers: {'Accept': 'application/json', 'X-App-Version': Env.appVersion},
-            ),
-          ) {
+  ApiClient({
+    required TokenReader token,
+    required void Function() onUnauthorized,
+    void Function()? onPasswordChange,
+    Dio? dio,
+  }) : _dio =
+           dio ??
+           Dio(
+             BaseOptions(
+               baseUrl: Env.apiBaseUrl,
+               connectTimeout: const Duration(seconds: 15),
+               receiveTimeout: const Duration(seconds: 30),
+               headers: {'Accept': 'application/json', 'X-App-Version': Env.appVersion},
+             ),
+           ) {
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
@@ -67,6 +74,8 @@ class ApiClient {
           if (status == 401 || (status == 403 && (code == 'account_blocked' || code == 'device_blocked'))) {
             onUnauthorized();
           }
+          // HO gave this account a new password: the CRM answers nothing else until the user sets their own.
+          if (status == 403 && code == 'password_change_required') onPasswordChange?.call();
           handler.next(e);
         },
       ),

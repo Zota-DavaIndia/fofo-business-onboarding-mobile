@@ -6,6 +6,7 @@ import '../core/auth/session.dart';
 import '../features/auth/login_screen.dart';
 import '../features/auth/splash_screen.dart';
 import '../features/alerts/alerts_screen.dart';
+import '../features/profile/change_password_screen.dart';
 import '../features/tracking/track_screen.dart';
 import '../features/tracking/track_session.dart';
 import 'modules.dart';
@@ -38,7 +39,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         if (track.value != null) return loc == '/track' ? null : '/track';
         return loc == '/login' ? null : '/login';
       }
-      if (loc == '/login' || loc == '/splash' || loc == '/track') return '/home';
+      if (user.mustChangePassword) return loc == '/new-password' ? null : '/new-password';
+      if (loc == '/login' || loc == '/splash' || loc == '/track' || loc == '/new-password') return '/home';
 
       for (final m in tabModules) {
         if (loc.startsWith(m.path) && !m.allows(user)) return '/home';
@@ -49,6 +51,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/splash', builder: (_, _) => const SplashScreen()),
       GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
       GoRoute(path: '/track', builder: (_, _) => const TrackScreen()),
+      GoRoute(path: '/new-password', builder: (_, _) => const ChangePasswordScreen(first: true)),
       GoRoute(path: '/alerts', builder: (_, _) => const AlertsScreen()),
       StatefulShellRoute.indexedStack(
         builder: (_, _, shell) => TabShell(shell: shell),

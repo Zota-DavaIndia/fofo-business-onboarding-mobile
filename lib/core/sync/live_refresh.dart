@@ -5,7 +5,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../auth/session.dart';
+import '../network/api_client.dart';
 import '../push/push.dart';
+import '../storage/phone_store.dart';
 import 'alert_pulse.dart';
 
 /// Groups of server data that can go stale. Providers that load one of
@@ -77,6 +79,7 @@ class LiveRefresh extends ConsumerStatefulWidget {
     required this.child,
     this.onAlerts,
     this.onOpenPush,
+    this.onSendWaiting,
     this.staleAfter = const Duration(seconds: 30),
     this.interval = const Duration(minutes: 3),
     this.pulseEvery = const Duration(seconds: 15),
@@ -89,6 +92,10 @@ class LiveRefresh extends ConsumerStatefulWidget {
 
   /// The user tapped a push notification: open what it is about.
   final void Function(BuildContext context, String? entity, int? entityId)? onOpenPush;
+
+  /// A good moment to send what waits on the phone: the app opened or came back, the network returned, or
+  /// the timer went off.
+  final VoidCallback? onSendWaiting;
   final Duration staleAfter;
   final Duration interval;
 
@@ -103,13 +110,20 @@ class _LiveRefreshState extends ConsumerState<LiveRefresh> {
   late final AppLifecycleListener _lifecycle;
   Timer? _timer;
   DateTime _lastRefresh = clock.now();
+  bool _offline = false;
   late final AlertPulse _pulse = AlertPulse(
     interval: widget.pulseEvery ?? const Duration(days: 1),
     fetch: (after) async {
-      final res = await ref
-          .read(apiClientProvider)
-          .get<Map<String, dynamic>>('/notifications/pulse', query: {'after': ?after});
-      return res.data;
+      try {
+        final res = await ref
+            .read(apiClientProvider)
+            .get<Map<String, dynamic>>('/notifications/pulse', query: {'after': ?after});
+        if (_offline) _backOnline();
+        return res.data;
+      } on ApiException catch (e) {
+        if (e.isUnreachable) _offline = true;
+        rethrow;
+      }
     },
     onNew: (items, unread) {
       final topics = <LiveTopic>{LiveTopic.alerts};
@@ -128,13 +142,42 @@ class _LiveRefreshState extends ConsumerState<LiveRefresh> {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: _onResume, onPause: _stopTimer, onHide: _stopTimer);
     _startTimer();
-    final push = ref.read(pushServiceProvider)
-      // A push while on screen: check now, so the alert shows once, through the pulse.
-      ..onForeground = ((_) => _pulse.tick())
-      ..onOpened = ((m) {
-        if (mounted) widget.onOpenPush?.call(context, m.entity, m.entityId);
-      });
-    if (ref.read(sessionProvider).value != null) push.start();
+    _startPush();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _sendWaiting());
+  }
+
+  void _startPush() {
+    final user = ref.read(sessionProvider).value;
+    if (user == null) return;
+    final api = ref.read(apiClientProvider);
+    ref
+        .read(pushServiceProvider)
+        .start(
+          PushAccount(
+            id: 'staff-${user.id}',
+            register: (phone) => api.post<Object?>('/devices', body: phone),
+            // A push while on screen: check now, so the alert shows once, through the pulse.
+            onArrived: (_) => _pulse.tick(),
+            onTapped: (m) {
+              // `enquiry` is a customer's push, left from before this user signed in.
+              if (mounted && m.entity != 'enquiry') widget.onOpenPush?.call(context, m.entity, m.entityId);
+            },
+          ),
+        );
+  }
+
+  void _sendWaiting() {
+    if (mounted && ref.read(sessionProvider).value != null) widget.onSendWaiting?.call();
+  }
+
+  /// The CRM answers again after a time without: show fresh data instead of the saved copies.
+  void _backOnline() {
+    _offline = false;
+    if (!mounted) return;
+    ref.read(reloadSignalProvider.notifier).bump();
+    _startPush();
+    _refreshAll();
+    _sendWaiting();
   }
 
   @override
@@ -145,13 +188,22 @@ class _LiveRefreshState extends ConsumerState<LiveRefresh> {
   }
 
   void _onResume() {
-    if (clock.now().difference(_lastRefresh) >= widget.staleAfter) _refreshAll();
+    if (clock.now().difference(_lastRefresh) >= widget.staleAfter) {
+      _refreshAll();
+      // HO's lists too, which otherwise load once.
+      ref.read(reloadSignalProvider.notifier).bump();
+    }
     _startTimer();
+    _startPush();
+    _sendWaiting();
   }
 
   void _startTimer() {
     _timer?.cancel();
-    _timer = Timer.periodic(widget.interval, (_) => _refreshAll());
+    _timer = Timer.periodic(widget.interval, (_) {
+      _refreshAll();
+      _sendWaiting();
+    });
     if (widget.pulseEvery != null) _pulse.start();
   }
 
@@ -174,8 +226,8 @@ class _LiveRefreshState extends ConsumerState<LiveRefresh> {
     ref.listen(sessionProvider.select((s) => s.value?.id), (prev, next) {
       _pulse.reset();
       if (next != null && widget.pulseEvery != null) _pulse.start();
-      final push = ref.read(pushServiceProvider);
-      next == null ? push.stop() : push.start();
+      _startPush();
+      _sendWaiting();
     });
     ref.watch(sessionProvider);
     return widget.child;

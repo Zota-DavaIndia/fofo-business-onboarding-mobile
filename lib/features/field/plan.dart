@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/session.dart';
 import '../../core/masters.dart' show isoDay;
+import '../../core/storage/saved_data.dart';
 import '../../core/sync/live_refresh.dart';
 import '../leads/lead.dart' show date, str;
 
@@ -132,13 +133,20 @@ class DayPlanTilesNotifier extends Notifier<bool> {
 
 final dayPlanTilesProvider = NotifierProvider<DayPlanTilesNotifier, bool>(DayPlanTilesNotifier.new);
 
-final dayPlanProvider = FutureProvider.autoDispose<List<PlanStop>>((ref) async {
+final dayPlanProvider = FutureProvider.autoDispose<List<PlanStop>>((ref) {
   ref.watch(liveSignalProvider(LiveTopic.field));
-  final res = await ref.watch(apiClientProvider).get<List<dynamic>>('/day-plan');
-  return [
-    for (final s in res.data)
-      if (s is Map<String, dynamic>) PlanStop.fromJson(s),
-  ];
+  final api = ref.watch(apiClientProvider);
+  return loadOrSaved(
+    ref,
+    name: 'day-plan',
+    // Yesterday's plan isn't today's.
+    key: 'day-plan/${isoDay(DateTime.now())}',
+    load: () => api.get('/day-plan'),
+    parse: (data, _) => [
+      for (final s in data as List)
+        if (s is Map<String, dynamic>) PlanStop.fromJson(s),
+    ],
+  );
 });
 
 /// A store or lead that can be added to the plan.
@@ -242,9 +250,33 @@ class StoreInfo {
   );
 }
 
-final storeProvider = FutureProvider.autoDispose.family<StoreInfo, int>((ref, id) async {
-  final res = await ref.watch(apiClientProvider).get<Map<String, dynamic>>('/stores/$id');
-  return StoreInfo.fromJson(res.data);
+final storeProvider = FutureProvider.autoDispose.family<StoreInfo, int>((ref, id) {
+  final api = ref.watch(apiClientProvider);
+  return loadOrSaved(
+    ref,
+    name: 'store/$id',
+    load: () => api.get('/stores/$id'),
+    parse: (data, _) => StoreInfo.fromJson(data as Map<String, dynamic>),
+    // Never opened with a network: the day plan has its name, address, pin and phone.
+    orElse: (store, account) async {
+      final found = await savedRow(store, account, (r) => r['kind'] == 'store' && r['partner_id'] == id);
+      if (found == null) return null;
+      final s = PlanStop.fromJson(found.row);
+      final v = s.visit;
+      return (
+        value: StoreInfo(
+          id: id,
+          name: s.name,
+          address: s.address,
+          latitude: s.latitude,
+          longitude: s.longitude,
+          ownerMobile: s.phone,
+          openVisit: v != null && v.isOpen ? v : null,
+        ),
+        at: found.at,
+      );
+    },
+  );
 });
 
 // ── tickets ──────────────────────────────────────────────────────────────

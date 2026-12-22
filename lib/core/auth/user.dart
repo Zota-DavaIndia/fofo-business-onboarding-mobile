@@ -1,5 +1,3 @@
-import 'permissions.dart';
-
 class Territory {
   const Territory(this.id, this.name);
 
@@ -18,6 +16,7 @@ class AppUser {
     required this.permissions,
     this.mobile,
     this.territories = const [],
+    this.mustChangePassword = false,
   });
 
   final int id;
@@ -31,9 +30,24 @@ class AppUser {
   final Set<String> permissions;
   final List<Territory> territories;
 
+  /// HO set this password; the user has to choose their own before the CRM answers anything else.
+  final bool mustChangePassword;
+
   String get firstName => name.trim().split(RegExp(r'\s+')).first;
 
   bool can(String permission) => permissions.contains(permission);
+
+  AppUser withMustChangePassword(bool v) => AppUser(
+    id: id,
+    name: name,
+    email: email,
+    mobile: mobile,
+    role: role,
+    designation: designation,
+    permissions: permissions,
+    territories: territories,
+    mustChangePassword: v,
+  );
 
   factory AppUser.fromJson(Map<String, dynamic> j) {
     final role = '${j['role'] ?? ''}';
@@ -45,7 +59,8 @@ class AppUser {
       mobile: j['mobile'] as String?,
       role: role,
       designation: '${j['designation'] ?? j['role_label'] ?? role}',
-      permissions: perms is List ? perms.map((p) => '$p').toSet() : (legacyRolePermissions[role] ?? const <String>{}),
+      permissions: perms is List ? perms.map((p) => '$p').toSet() : const <String>{},
+      mustChangePassword: j['must_change_password'] == true,
       territories: [
         for (final t in (j['territories'] as List? ?? const []))
           if (t is Map) Territory((t['id'] as num).toInt(), '${t['name']}'),

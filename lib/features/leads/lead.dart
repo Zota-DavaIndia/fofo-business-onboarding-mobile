@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/session.dart';
 import '../../core/format.dart';
+import '../../core/storage/saved_data.dart';
 import '../../core/sync/live_refresh.dart';
 
 /// A lead from `/leads` or `/leads/{id}`. Labels come from the server.
@@ -421,49 +422,83 @@ class LeadPage {
 
 /// The user's leads for the current tab, filters and search. The server only
 /// returns leads in the user's scope.
-final leadsProvider = FutureProvider.autoDispose<LeadPage>((ref) async {
+final leadsProvider = FutureProvider.autoDispose<LeadPage>((ref) {
   ref.watch(liveSignalProvider(LiveTopic.leads));
   final tab = ref.watch(leadTabProvider);
   final filter = ref.watch(leadFilterProvider);
   final queue = ref.watch(leadQueueProvider);
   final refine = ref.watch(leadRefineProvider);
   final search = ref.watch(leadSearchProvider);
-  final res = await ref
-      .watch(apiClientProvider)
-      .get<List<dynamic>>(
-        '/leads',
-        query: {
-          'tab': tab.query,
-          if (queue != null) 'queue': queue.queue else if (tab == LeadTab.leads) ...filter.query,
-          ...refine.query,
-          if (search.isNotEmpty) 'q': search,
-          'per_page': 100,
-        },
+  final api = ref.watch(apiClientProvider);
+  final query = {
+    'tab': tab.query,
+    if (queue != null) 'queue': queue.queue else if (tab == LeadTab.leads) ...filter.query,
+    ...refine.query,
+  };
+  final list = 'leads/${Uri(queryParameters: query).query}';
+  return loadOrSaved(
+    ref,
+    name: 'leads',
+    key: search.isEmpty ? list : '$list&q=$search',
+    keep: search.isEmpty,
+    load: () => api.get('/leads', query: {...query, if (search.isNotEmpty) 'q': search, 'per_page': 100}),
+    parse: _page,
+    // Searching without a network looks through the saved copy of the list on screen.
+    orElse: (store, account) async {
+      final all = search.isEmpty ? null : await savedList(store, account, list);
+      if (all == null) return null;
+      final q = search.toLowerCase();
+      return (
+        value: _page([
+          for (final r in all.rows)
+            if ([r['name'], r['mobile'], r['lead_no']].any((v) => '${v ?? ''}'.toLowerCase().contains(q))) r,
+        ], null),
+        at: all.at,
       );
-  final counts = res.meta?['tab_counts'];
+    },
+  );
+});
+
+LeadPage _page(Object? data, Map<String, dynamic>? meta) {
+  final counts = meta?['tab_counts'];
   return LeadPage(
-    [for (final l in res.data) Lead.fromJson(l as Map<String, dynamic>)],
+    [for (final l in data as List) Lead.fromJson(l as Map<String, dynamic>)],
     counts: {
       if (counts is Map)
         for (final t in LeadTab.values)
           if (counts[t.query] is num) t: (counts[t.query] as num).toInt(),
     },
   );
-});
+}
 
-final leadProvider = FutureProvider.autoDispose.family<Lead, int>((ref, id) async {
+final leadProvider = FutureProvider.autoDispose.family<Lead, int>((ref, id) {
   cacheFor(ref, const Duration(minutes: 1));
   ref.watch(liveSignalProvider(LiveTopic.leads));
-  final res = await ref.watch(apiClientProvider).get<Map<String, dynamic>>('/leads/$id');
-  return Lead.fromJson(res.data);
+  final api = ref.watch(apiClientProvider);
+  return loadOrSaved(
+    ref,
+    name: 'lead/$id',
+    load: () => api.get('/leads/$id'),
+    parse: (data, _) => Lead.fromJson(data as Map<String, dynamic>),
+    // Never opened with a network: its row in a saved list says most of it.
+    orElse: (store, account) async {
+      final found = await savedRow(store, account, (r) => r['id'] == id && r['lead_no'] != null && r['status'] != null);
+      return found == null ? null : (value: Lead.fromJson(found.row), at: found.at);
+    },
+  );
 });
 
 /// After a change to a lead or its visits: reload the lead, its timeline,
 /// visits and every list that shows them.
 void leadChanged(WidgetRef ref) => refreshTopics(ref, const [LiveTopic.leads, LiveTopic.visits, LiveTopic.dashboard]);
 
-final leadActivitiesProvider = FutureProvider.autoDispose.family<List<Activity>, int>((ref, id) async {
+final leadActivitiesProvider = FutureProvider.autoDispose.family<List<Activity>, int>((ref, id) {
   ref.watch(liveSignalProvider(LiveTopic.leads));
-  final res = await ref.watch(apiClientProvider).get<List<dynamic>>('/leads/$id/activities');
-  return [for (final a in res.data) Activity.fromJson(a as Map<String, dynamic>)];
+  final api = ref.watch(apiClientProvider);
+  return loadOrSaved(
+    ref,
+    name: 'lead/$id/activities',
+    load: () => api.get('/leads/$id/activities'),
+    parse: (data, _) => [for (final a in data as List) Activity.fromJson(a as Map<String, dynamic>)],
+  );
 });

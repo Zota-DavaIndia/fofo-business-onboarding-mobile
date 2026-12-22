@@ -7,8 +7,8 @@ import '../../core/icons/app_icon.dart';
 import '../../core/masters.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/theme/tokens.dart';
 import '../../core/widgets/form.dart';
+import '../../core/widgets/month_grid.dart';
 import '../../core/widgets/page.dart';
 import '../../core/widgets/skeleton.dart';
 import '../../core/widgets/submit.dart';
@@ -18,21 +18,6 @@ import 'day_plan_screen.dart';
 import 'field.dart' show Colleague, Relation, monthKey, teamProvider;
 import 'plan.dart';
 import 'store_screen.dart';
-
-const _months = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
 
 (AppIconData, String) _look(CalendarKind k) => switch (k) {
   CalendarKind.visit => (AppIcons.visit, 'Visit'),
@@ -108,9 +93,6 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     for (final i in items) {
       (byDay[i.day] ??= []).add(i);
     }
-    final first = DateTime(_month.year, _month.month);
-    final daysIn = DateTime(_month.year, _month.month + 1, 0).day;
-    final lead = first.weekday % 7; // weeks start on Sunday
     final today = isoDay(DateTime.now());
     final selected = isoDay(_day);
     final dayItems = byDay[selected] ?? const <CalendarItem>[];
@@ -129,93 +111,14 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
         ),
       ),
       children: [
-        AppCard(
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  IconTile(
-                    AppIcons.left,
-                    semanticLabel: 'Previous month',
-                    onTap: () => setState(() => _month = DateTime(_month.year, _month.month - 1)),
-                  ),
-                  Expanded(
-                    child: Text(
-                      '${_months[_month.month - 1]} ${_month.year}',
-                      textAlign: TextAlign.center,
-                      style: context.text.bodyStrong,
-                    ),
-                  ),
-                  IconTile(
-                    AppIcons.right,
-                    semanticLabel: 'Next month',
-                    onTap: () => setState(() => _month = DateTime(_month.year, _month.month + 1)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: Space.sm),
-              Row(
-                children: [
-                  for (final d in const ['S', 'M', 'T', 'W', 'T', 'F', 'S'])
-                    Expanded(
-                      child: Text(d, textAlign: TextAlign.center, style: context.text.label),
-                    ),
-                ],
-              ),
-              const SizedBox(height: Space.xs),
-              for (var week = 0; week * 7 < lead + daysIn; week++)
-                Row(
-                  children: [
-                    for (var col = 0; col < 7; col++)
-                      Expanded(
-                        child: Builder(
-                          builder: (context) {
-                            final n = week * 7 + col - lead + 1;
-                            if (n < 1 || n > daysIn) return const SizedBox(height: 44);
-                            final d = DateTime(_month.year, _month.month, n);
-                            final key = isoDay(d);
-                            final on = key == selected;
-                            final has = byDay[key]?.isNotEmpty ?? false;
-                            return GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => setState(() => _day = d),
-                              child: Container(
-                                height: 44,
-                                margin: const EdgeInsets.all(2),
-                                decoration: BoxDecoration(
-                                  color: on ? c.accent : (key == today ? c.accentTint : null),
-                                  borderRadius: BorderRadius.circular(Radii.tile),
-                                ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      '$n',
-                                      style: context.text.body.copyWith(
-                                        color: on ? c.onPrimary : c.textPrimary,
-                                        fontWeight: key == today ? FontWeight.w600 : null,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Container(
-                                      width: 5,
-                                      height: 5,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        color: has ? (on ? c.onPrimary : c.accent) : Colors.transparent,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                  ],
-                ),
-            ],
-          ),
+        MonthGrid(
+          month: _month,
+          selected: _day,
+          marks: {
+            for (final d in byDay.entries) d.key: [(color: c.accent, label: 'has something planned')],
+          },
+          onMonth: (m) => setState(() => _month = m),
+          onDay: (d) => setState(() => _day = d),
         ),
         SectionLabel(selected == today ? 'Today' : formatShortDay(_day)),
         if (data.isLoading && data.value == null)

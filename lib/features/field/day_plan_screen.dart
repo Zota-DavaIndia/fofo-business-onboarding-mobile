@@ -7,6 +7,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/auth/session.dart';
 import '../../core/icons/app_icon.dart';
 import '../../core/network/api_client.dart';
+import '../../core/storage/saved_data.dart';
+import '../../core/sync/checkin_queue.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/form.dart';
@@ -105,6 +107,7 @@ class DayPlanScreen extends ConsumerWidget {
         data: (stops) {
           if (stops.isEmpty) {
             return [
+              ...savedNote(ref, const ['day-plan']),
               const SizedBox(height: Space.xl),
               MessageBlock(
                 icon: AppIcons.route,
@@ -126,7 +129,12 @@ class DayPlanScreen extends ConsumerWidget {
                   tone: _pin(stops[i].status),
                 ),
           ];
+          final waiting = {for (final i in ref.watch(checkinQueueProvider)) (i.place, i.recordId)};
+          bool isWaiting(PlanStop s) => s.isStore
+              ? waiting.contains((CheckinPlace.store, s.partnerId))
+              : waiting.contains((CheckinPlace.lead, s.leadId));
           return [
+            ...savedNote(ref, const ['day-plan']),
             Row(
               children: [
                 Expanded(child: Text('$done of ${stops.length} visited', style: context.text.secondary)),
@@ -153,6 +161,7 @@ class DayPlanScreen extends ConsumerWidget {
                           stops[i].isStore ? 'Store' : 'Lead',
                           ?stops[i].subtitle,
                           if (stops[i].status != StopStatus.planned) stops[i].status.label,
+                          if (isWaiting(stops[i])) 'check-in waiting to send',
                           if (!stops[i].hasPin) 'no pin yet',
                         ].join(' · '),
                         leading: _StopNumber(index: i, stop: stops[i]),

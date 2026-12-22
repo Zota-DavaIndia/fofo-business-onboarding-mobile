@@ -9,6 +9,7 @@ import '../../core/auth/session.dart';
 import '../../core/format.dart';
 import '../../core/icons/app_icon.dart';
 import '../../core/masters.dart';
+import '../../core/storage/saved_data.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/form.dart';
@@ -174,6 +175,7 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                   ),
             ],
           ),
+        if (page.hasValue) ...savedNote(ref, const ['leads']),
         ...page.when(
           skipLoadingOnReload: true,
           loading: () => [const SkeletonScope(label: 'Loading leads', child: SkeletonRows(count: 6))],

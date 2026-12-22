@@ -11,6 +11,7 @@ import '../../core/auth/permissions.dart';
 import '../../core/auth/session.dart';
 import '../../core/masters.dart';
 import '../../core/network/api_client.dart';
+import '../../core/storage/phone_store.dart';
 import 'field.dart';
 
 /// Records the route while the working day runs: a position stream (kept
@@ -25,29 +26,41 @@ class DayTracker {
   Timer? _flushTimer;
   final _pending = <Map<String, Object?>>[];
   bool _flushing = false;
-  bool _loaded = false;
+
+  /// Whose points [_pending] holds; one user's route never goes out under another's sign-in.
+  String? _account;
 
   bool get running => _sub != null;
 
-  Future<File> _file() async => File('${(await getApplicationSupportDirectory()).path}/pending_pings.json');
+  PhoneStore get _phone => _ref.read(phoneStoreProvider);
+  static const _key = 'pings';
 
   Future<void> _load() async {
-    if (_loaded) return;
-    _loaded = true;
+    final account = _ref.read(staffAccountProvider);
+    if (account == null || account == _account) return;
+    _account = account;
+    _pending.clear();
+    final kept = (await _phone.read(account, PhoneStore.route, _key))?.data;
+    if (kept is List) _pending.addAll(kept.whereType<Map<String, Object?>>());
+    // Before 1.4 the points were in one file for everybody.
     try {
-      final f = await _file();
-      if (await f.exists()) {
-        final list = jsonDecode(await f.readAsString());
-        if (list is List) _pending.addAll(list.whereType<Map<String, Object?>>());
+      final old = File('${(await getApplicationSupportDirectory()).path}/pending_pings.json');
+      if (old.existsSync()) {
+        final list = jsonDecode(old.readAsStringSync());
+        if (list is List) _pending.insertAll(0, list.whereType<Map<String, Object?>>());
+        old.deleteSync();
       }
     } catch (_) {
       // A broken file only loses unsent pings; the day itself is on the server.
     }
   }
 
+  bool get _mine => _account != null && _ref.read(staffAccountProvider) == _account;
+
   Future<void> _save() async {
+    if (!_mine) return;
     try {
-      await (await _file()).writeAsString(jsonEncode(_pending));
+      await _phone.write(_account!, PhoneStore.route, _key, _pending);
     } catch (_) {}
   }
 
@@ -96,6 +109,7 @@ class DayTracker {
   }
 
   void _add(Position p) {
+    if (!_ref.mounted || !_mine) return;
     _pending.add({
       'latitude': p.latitude,
       'longitude': p.longitude,
@@ -113,7 +127,7 @@ class DayTracker {
   }
 
   Future<void> flush() async {
-    if (_flushing || _pending.isEmpty) return;
+    if (!_ref.mounted || _flushing || _pending.isEmpty || !_mine) return;
     _flushing = true;
     final batch = List<Map<String, Object?>>.of(_pending.take(500));
     try {

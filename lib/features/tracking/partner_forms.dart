@@ -11,6 +11,8 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/file_pick.dart';
 import '../../core/widgets/form.dart';
+import '../../core/widgets/form_draft.dart';
+import '../../core/widgets/lists_pending.dart';
 import '../../core/widgets/page.dart';
 import '../../core/widgets/skeleton.dart';
 import '../../core/widgets/submit.dart';
@@ -37,6 +39,12 @@ Widget partnerFormFor(PartnerMe me, StepKey key) => switch (key) {
 mixin _PartnerSubmit<T extends ConsumerStatefulWidget> on FormSubmit<T> {
   @override
   ApiClient get submitApi => ref.read(trackApiProvider);
+}
+
+/// Drafts of the customer's forms, kept under the customer.
+mixin _PartnerDraft<T extends ConsumerStatefulWidget> on FormDraft<T> {
+  @override
+  String? get draftAccount => ref.read(customerAccountProvider);
 }
 
 class _FixCard extends StatelessWidget {
@@ -70,7 +78,8 @@ class PartnerStoreScreen extends ConsumerStatefulWidget {
   ConsumerState<PartnerStoreScreen> createState() => _PartnerStoreState();
 }
 
-class _PartnerStoreState extends ConsumerState<PartnerStoreScreen> with FormSubmit, _PartnerSubmit {
+class _PartnerStoreState extends ConsumerState<PartnerStoreScreen>
+    with FormSubmit, _PartnerSubmit, FormDraft, _PartnerDraft {
   StoreDetails get _s => widget.me.store;
   late final _name = TextEditingController(text: _s.name ?? '');
   late final _pan = TextEditingController(text: _s.pan ?? '');
@@ -86,6 +95,32 @@ class _PartnerStoreState extends ConsumerState<PartnerStoreScreen> with FormSubm
   PickedFile? _photo;
   bool _locating = false;
   final _err = <String, String>{};
+
+  @override
+  String get draftKey => 'store';
+
+  @override
+  Map<String, TextEditingController> get draftText => {
+    'name': _name,
+    'area': _area,
+    'address': _address,
+    'pincode': _pincode,
+    'city': _city,
+    'state': _state,
+  };
+
+  @override
+  Map<String, Object?> draftChoices() => {'format': _format, 'lat': _lat, 'lng': _lng};
+
+  @override
+  void restoreChoices(Map<String, dynamic> saved) {
+    _format = saved['format'] as String?;
+    _lat = (saved['lat'] as num?)?.toDouble();
+    _lng = (saved['lng'] as num?)?.toDouble();
+  }
+
+  @override
+  String get draftLeavesOut => 'PAN, GSTIN and photos';
 
   bool _flagged(String f) => widget.me.rejectedFields.contains(f);
   String? _e(String f) =>
@@ -165,6 +200,7 @@ class _PartnerStoreState extends ConsumerState<PartnerStoreScreen> with FormSubm
       submitting: submitting,
       onSubmit: masters.hasValue ? _save : null,
       children: [
+        ...draftOffer(),
         _FixCard(widget.me),
         AppField(
           controller: _name,
@@ -181,7 +217,7 @@ class _PartnerStoreState extends ConsumerState<PartnerStoreScreen> with FormSubm
             errorText: _e('store_format'),
           )
         else
-          _ListsPending(masters),
+          ListsPending(masters, onRetry: () => ref.invalidate(partnerMastersProvider)),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -262,30 +298,6 @@ class _PartnerStoreState extends ConsumerState<PartnerStoreScreen> with FormSubm
   }
 }
 
-/// Stands in for the part of a form that needs HO's lists: loading, or a way to try again.
-class _ListsPending extends ConsumerWidget {
-  const _ListsPending(this.masters);
-
-  final AsyncValue<OnboardingMasters> masters;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) => masters.hasError
-      ? MessageBlock(
-          icon: AppIcons.alert,
-          title: "Couldn't load this part of the form",
-          body: 'Check your connection and try again.',
-          action: AppButton(
-            label: 'Try again',
-            kind: ButtonKind.secondary,
-            onPressed: () => ref.invalidate(partnerMastersProvider),
-          ),
-        )
-      : const SkeletonScope(
-          label: 'Loading the form',
-          child: SkeletonRows(count: 2, lead: BoneLead.tile),
-        );
-}
-
 class PartnerDocsScreen extends ConsumerStatefulWidget {
   const PartnerDocsScreen({super.key, required this.me});
 
@@ -295,7 +307,8 @@ class PartnerDocsScreen extends ConsumerStatefulWidget {
   ConsumerState<PartnerDocsScreen> createState() => _PartnerDocsState();
 }
 
-class _PartnerDocsState extends ConsumerState<PartnerDocsScreen> with FormSubmit, _PartnerSubmit {
+class _PartnerDocsState extends ConsumerState<PartnerDocsScreen>
+    with FormSubmit, _PartnerSubmit, FormDraft, _PartnerDraft {
   OwnerDetails get _o => widget.me.owner;
   late final _name = TextEditingController(text: _o.name ?? widget.me.name ?? '');
   late final _mobile = TextEditingController(text: _o.mobile ?? widget.me.mobile ?? '');
@@ -307,6 +320,21 @@ class _PartnerDocsState extends ConsumerState<PartnerDocsScreen> with FormSubmit
   late final _pharmacistReg = TextEditingController(text: _o.pharmacistRegNo ?? '');
   final _docs = <String, _DocDraft>{};
   final _err = <String, String>{};
+
+  @override
+  String get draftKey => 'owner';
+
+  @override
+  Map<String, TextEditingController> get draftText => {
+    'name': _name,
+    'mobile': _mobile,
+    'email': _email,
+    'address': _address,
+    'pharmacist': _pharmacist,
+  };
+
+  @override
+  String get draftLeavesOut => 'PAN, Aadhaar, registration numbers and documents';
 
   _DocDraft _doc(String type) => _docs.putIfAbsent(type, _DocDraft.new);
   OnboardingDoc? _existing(String type) => widget.me.documents.where((d) => d.type == type).lastOrNull;
@@ -438,6 +466,7 @@ class _PartnerDocsState extends ConsumerState<PartnerDocsScreen> with FormSubmit
       submitting: submitting,
       onSubmit: masters.hasValue ? () => _save(types) : null,
       children: [
+        ...draftOffer(),
         _FixCard(widget.me),
         const SectionLabel('About you'),
         AppField(
@@ -513,7 +542,7 @@ class _PartnerDocsState extends ConsumerState<PartnerDocsScreen> with FormSubmit
         if (masters.hasValue)
           for (final t in types) ..._docFields(t, types)
         else
-          _ListsPending(masters),
+          ListsPending(masters, onRetry: () => ref.invalidate(partnerMastersProvider)),
       ],
     );
   }
@@ -607,7 +636,7 @@ class PartnerPaymentScreen extends ConsumerWidget {
                 if (f.bank != null && f.bank!.isNotEmpty) _Copy('Bank', f.bank!),
               ],
             ),
-            Text('Pay by NEFT, RTGS, IMPS or UPI, then tap "I have paid".', style: context.text.label),
+            Text('Pay by bank transfer or UPI, then tap "I have paid".', style: context.text.label),
           ],
         ],
         if (payments.isNotEmpty) ...[
@@ -669,16 +698,37 @@ class PartnerReportPaymentScreen extends ConsumerStatefulWidget {
   ConsumerState<PartnerReportPaymentScreen> createState() => _PartnerReportPaymentState();
 }
 
-class _PartnerReportPaymentState extends ConsumerState<PartnerReportPaymentScreen> with FormSubmit, _PartnerSubmit {
+class _PartnerReportPaymentState extends ConsumerState<PartnerReportPaymentScreen>
+    with FormSubmit, _PartnerSubmit, FormDraft, _PartnerDraft {
   final _utr = TextEditingController();
   late final _amount = TextEditingController(text: widget.fee?.toReport?.round().toString() ?? '');
   final _payer = TextEditingController();
   final _account = TextEditingController();
   final _bank = TextEditingController();
   DateTime? _date = DateTime.now();
-  String? _mode = 'NEFT';
+
+  /// Null until the customer picks: the first of HO's modes then.
+  String? _mode;
   PickedFile? _proof;
   final _err = <String, String>{};
+
+  @override
+  String get draftKey => 'payment';
+
+  @override
+  Map<String, TextEditingController> get draftText => {'utr': _utr, 'amount': _amount, 'payer': _payer, 'bank': _bank};
+
+  @override
+  Map<String, Object?> draftChoices() => {'date': _date?.toIso8601String(), 'mode': _mode};
+
+  @override
+  void restoreChoices(Map<String, dynamic> saved) {
+    _date = draftDate(saved['date']) ?? _date;
+    _mode = saved['mode'] as String?;
+  }
+
+  @override
+  String get draftLeavesOut => 'Account numbers and the payment advice';
 
   @override
   void dispose() {
@@ -688,8 +738,9 @@ class _PartnerReportPaymentState extends ConsumerState<PartnerReportPaymentScree
     super.dispose();
   }
 
-  void _save() {
+  void _save(String? mode) {
     _err.clear();
+    if (mode == null) _err['payment_mode'] = 'Pick how you paid.';
     if (!isUtr(cleanUtr(_utr.text))) _err['utr'] = 'The UTR is 10 to 22 letters or digits, from your bank advice.';
     final amount = double.tryParse(_amount.text.trim());
     if (amount == null || amount <= 0) _err['payment_amount'] = 'Enter the amount you sent.';
@@ -703,7 +754,7 @@ class _PartnerReportPaymentState extends ConsumerState<PartnerReportPaymentScree
           'utr': cleanUtr(_utr.text),
           'payment_date': isoDay(_date!),
           'payment_amount': amount,
-          'payment_mode': _mode,
+          'payment_mode': mode,
           'payer_name': _t(_payer),
           'payer_account': _t(_account),
           'payer_bank': _t(_bank),
@@ -716,12 +767,16 @@ class _PartnerReportPaymentState extends ConsumerState<PartnerReportPaymentScree
 
   @override
   Widget build(BuildContext context) {
+    final lists = ref.watch(partnerMastersProvider);
+    final modes = lists.value?.paymentModes ?? const [];
+    final mode = pickedOrFirst(_mode, modes);
     return FormPage(
       title: 'Report a transfer',
       submitLabel: 'Send',
       submitting: submitting,
-      onSubmit: _save,
+      onSubmit: modes.isEmpty ? null : () => _save(mode),
       children: [
+        ...draftOffer(),
         AppField(
           controller: _utr,
           label: 'UTR / reference',
@@ -761,13 +816,17 @@ class _PartnerReportPaymentState extends ConsumerState<PartnerReportPaymentScree
             ),
           ],
         ),
-        ChoiceGroup<String>(
-          label: 'Mode',
-          options: const [('NEFT', 'NEFT'), ('RTGS', 'RTGS'), ('IMPS', 'IMPS'), ('UPI', 'UPI')],
-          value: _mode,
-          required: true,
-          onChanged: (v) => setState(() => _mode = v),
-        ),
+        if (modes.isEmpty)
+          ListsPending(lists, onRetry: () => ref.invalidate(partnerMastersProvider))
+        else
+          ChoiceGroup<String>(
+            label: 'Mode',
+            options: modes,
+            value: mode,
+            required: true,
+            errorText: _err['payment_mode'] ?? fieldError('payment_mode'),
+            onChanged: (v) => setState(() => _mode = v),
+          ),
         AppField(
           controller: _payer,
           label: 'Paid by',
@@ -801,7 +860,8 @@ class PartnerDrugLicenceScreen extends ConsumerStatefulWidget {
   ConsumerState<PartnerDrugLicenceScreen> createState() => _PartnerDrugLicenceState();
 }
 
-class _PartnerDrugLicenceState extends ConsumerState<PartnerDrugLicenceScreen> with FormSubmit, _PartnerSubmit {
+class _PartnerDrugLicenceState extends ConsumerState<PartnerDrugLicenceScreen>
+    with FormSubmit, _PartnerSubmit, FormDraft, _PartnerDraft {
   late final _number = TextEditingController(text: widget.me.drugLicence.number ?? '');
   late String? _form = widget.me.drugLicence.form;
   late DateTime? _validTill = widget.me.drugLicence.validTill;
@@ -809,15 +869,33 @@ class _PartnerDrugLicenceState extends ConsumerState<PartnerDrugLicenceScreen> w
   final _err = <String, String>{};
 
   @override
+  String get draftKey => 'licence';
+
+  @override
+  Map<String, TextEditingController> get draftText => const {};
+
+  @override
+  Map<String, Object?> draftChoices() => {'form': _form, 'valid_till': _validTill?.toIso8601String()};
+
+  @override
+  void restoreChoices(Map<String, dynamic> saved) {
+    _form = saved['form'] as String?;
+    _validTill = draftDate(saved['valid_till']);
+  }
+
+  @override
+  String get draftLeavesOut => 'The licence number and photo';
+
+  @override
   void dispose() {
     _number.dispose();
     super.dispose();
   }
 
-  void _save() {
+  void _save(String? form) {
     _err.clear();
     if (_t(_number) == null) _err['dl_number'] = 'Enter the licence number.';
-    if (_form == null) _err['dl_form'] = 'Pick the form.';
+    if (form == null) _err['dl_form'] = 'Pick the form.';
     if (_validTill == null) _err['dl_valid_till'] = 'Pick the expiry date.';
     if (_file == null) _err['file'] = 'Add the licence.';
     setState(() {});
@@ -825,7 +903,7 @@ class _PartnerDrugLicenceState extends ConsumerState<PartnerDrugLicenceScreen> w
     submit(
       (api) => api.multipart<dynamic>(
         '/partner/drug-licence',
-        fields: {'dl_number': _t(_number), 'dl_form': _form, 'dl_valid_till': isoDay(_validTill!)},
+        fields: {'dl_number': _t(_number), 'dl_form': form, 'dl_valid_till': isoDay(_validTill!)},
         files: {'file': _file!.path},
       ),
       done: 'Drug licence sent',
@@ -834,12 +912,16 @@ class _PartnerDrugLicenceState extends ConsumerState<PartnerDrugLicenceScreen> w
 
   @override
   Widget build(BuildContext context) {
+    final lists = ref.watch(partnerMastersProvider);
+    final forms = lists.value?.dlForms ?? const [];
+    final form = listed(_form, forms);
     return FormPage(
       title: 'Drug licence',
       submitLabel: 'Send',
       submitting: submitting,
-      onSubmit: _save,
+      onSubmit: forms.isEmpty ? null : () => _save(form),
       children: [
+        ...draftOffer(),
         _FixCard(widget.me),
         AppField(
           controller: _number,
@@ -847,14 +929,17 @@ class _PartnerDrugLicenceState extends ConsumerState<PartnerDrugLicenceScreen> w
           textCapitalization: TextCapitalization.characters,
           errorText: _err['dl_number'] ?? fieldError('dl_number'),
         ),
-        ChoiceGroup<String>(
-          label: 'Form',
-          options: const [('Form 20', 'Form 20'), ('Form 21', 'Form 21'), ('Form 20/21', 'Form 20/21')],
-          value: _form,
-          required: true,
-          errorText: _err['dl_form'] ?? fieldError('dl_form'),
-          onChanged: (v) => setState(() => _form = v),
-        ),
+        if (forms.isEmpty)
+          ListsPending(lists, onRetry: () => ref.invalidate(partnerMastersProvider))
+        else
+          ChoiceGroup<String>(
+            label: 'Form',
+            options: forms,
+            value: form,
+            required: true,
+            errorText: _err['dl_form'] ?? fieldError('dl_form'),
+            onChanged: (v) => setState(() => _form = v),
+          ),
         PickerField(
           label: 'Valid till',
           value: _validTill == null ? null : formatDay(_validTill!),

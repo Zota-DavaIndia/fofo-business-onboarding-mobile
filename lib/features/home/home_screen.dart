@@ -27,6 +27,7 @@ import 'dashboard.dart';
 import 'stat_card.dart';
 import '../leads/lead_detail_screen.dart';
 import '../update/update_screen.dart';
+import '../visits/waiting_checkins.dart';
 
 /// Opens the list behind an attention row or a tile.
 void openTarget(BuildContext context, WidgetRef ref, HomeTarget target, {String? label}) {
@@ -98,11 +99,13 @@ class HomeScreen extends ConsumerWidget {
           ],
         ),
         const UpdateBanner(),
+        ...waitingCheckins(ref),
         if (user.can(Perm.attendanceMark)) const MyDayCard(),
         if (user.can(Perm.expensesClaim) ||
             user.can(Perm.leaveApply) ||
             user.can(Perm.dayplanManage) ||
-            user.can(Perm.ticketsRaise))
+            user.can(Perm.ticketsRaise) ||
+            user.can(Perm.reportsView))
           const WorkTiles(),
         if (dashboard?.hasError ?? false)
           AppCard(child: Text("Couldn't load your numbers. Pull down to retry.", style: context.text.secondary)),

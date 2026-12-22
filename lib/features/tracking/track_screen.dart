@@ -18,6 +18,7 @@ import 'track.dart';
 import 'track_session.dart';
 import '../../core/widgets/toast.dart';
 import '../../core/sync/alert_pulse.dart';
+import '../../core/push/push.dart';
 
 /// Read-only journey of a franchise enquiry, for the person who made it.
 /// Everything shown comes from `/partner/track`.
@@ -62,8 +63,18 @@ class _TrackScreenState extends ConsumerState<TrackScreen> {
   void initState() {
     super.initState();
     // The docs ask for a fresh read whenever the screen opens.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
-    _lifecycle = AppLifecycleListener(onResume: _pulse.start, onPause: _pulse.stop, onHide: _pulse.stop);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refresh();
+      _startPush();
+    });
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        _pulse.start();
+        _startPush();
+      },
+      onPause: _pulse.stop,
+      onHide: _pulse.stop,
+    );
     _pulse.start();
   }
 
@@ -72,6 +83,34 @@ class _TrackScreenState extends ConsumerState<TrackScreen> {
     _lifecycle.dispose();
     _pulse.stop();
     super.dispose();
+  }
+
+  /// Registers this phone for the customer's pushes. Pushes arrive while the app is closed; the pulse covers
+  /// it while it's open.
+  void _startPush() {
+    final account = mounted ? ref.read(customerAccountProvider) : null;
+    if (account == null) return;
+    final api = ref.read(trackApiProvider);
+    ref
+        .read(pushServiceProvider)
+        .start(
+          PushAccount(
+            id: account,
+            register: (phone) => api.post<Object?>('/partner/devices', body: phone),
+            onArrived: (_) => _pulse.tick(),
+            onTapped: (_) => _openFromPush(),
+          ),
+        );
+  }
+
+  /// A tapped push: back to this screen from whatever was open on top, with fresh data. A half-filled form
+  /// is kept as a draft.
+  void _openFromPush() {
+    if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+    _refresh();
+    ref.read(partnerRevisionProvider.notifier).bump();
+    ref.invalidate(customerInboxProvider);
   }
 
   Future<void> _refresh() async {

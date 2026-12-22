@@ -18,15 +18,16 @@ void main() {
     expect(u.firstName, 'Arjun');
   });
 
-  test('falls back to role defaults while permissions are missing', () {
+  test('no permissions sent means none, whatever the role', () {
     final u = AppUser.fromJson({'id': 1, 'name': 'A', 'email': 'a@example.com', 'role': 'rcm'});
-    expect(u.can(Perm.visitsManage), isTrue);
-    expect(u.can(Perm.leadsAssign), isFalse);
+    expect(u.permissions, isEmpty);
+    expect(u.can(Perm.visitsManage), isFalse);
   });
 
-  test('unknown role without permissions gets nothing', () {
-    final u = AppUser.fromJson({'id': 1, 'name': 'A', 'email': 'a@example.com', 'role': 'asm'});
-    expect(u.permissions, isEmpty);
+  test('a password set by head office has to be changed', () {
+    final j = {'id': 1, 'name': 'A', 'email': 'a@example.com', 'role': 'rcm'};
+    expect(AppUser.fromJson(j).mustChangePassword, isFalse);
+    expect(AppUser.fromJson({...j, 'must_change_password': true}).mustChangePassword, isTrue);
   });
 
   test('designation prefers the designation field', () {

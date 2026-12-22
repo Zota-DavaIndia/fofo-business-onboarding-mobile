@@ -179,7 +179,7 @@ class Expense {
   final double? quantity;
   final String? billReference;
 
-  /// Bills, tickets or photos, up to three.
+  /// Bills, tickets or photos.
   final List<ExpenseAttachment> attachments;
 
   bool get canEdit => status == ExpenseStatus.draft;
@@ -320,9 +320,15 @@ class Leave {
 
 typedef LeaveYear = ({List<Leave> items, List<({String type, String label, double days})> taken, int pending});
 
-final leavesProvider = FutureProvider.autoDispose<LeaveYear>((ref) async {
+/// This year's leave, for the Home tile and the Leave screen.
+final leavesProvider = FutureProvider.autoDispose<LeaveYear>((ref) => _leaves(ref));
+
+/// Another year's, when the leave calendar is moved there.
+final leavesOfYearProvider = FutureProvider.autoDispose.family<LeaveYear, int>((ref, year) => _leaves(ref, year));
+
+Future<LeaveYear> _leaves(Ref ref, [int? year]) async {
   ref.watch(liveSignalProvider(LiveTopic.field));
-  final res = await ref.watch(apiClientProvider).get<List<dynamic>>('/leaves');
+  final res = await ref.watch(apiClientProvider).get<List<dynamic>>('/leaves', query: {'year': ?year});
   final meta = res.meta ?? const {};
   return (
     items: [
@@ -335,7 +341,7 @@ final leavesProvider = FutureProvider.autoDispose<LeaveYear>((ref) async {
     ],
     pending: (meta['pending'] as num?)?.toInt() ?? 0,
   );
-});
+}
 
 /// "1", "0.5", "2.5" days.
 String formatDays(double d) => d == d.roundToDouble() ? '${d.toInt()}' : d.toStringAsFixed(1);

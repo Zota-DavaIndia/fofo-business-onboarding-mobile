@@ -1,15 +1,20 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/auth/session.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/form.dart';
 import '../../core/widgets/submit.dart';
 import '../../core/widgets/widgets.dart';
+import 'sign_out.dart';
 
 /// Change the signed-in user's password. The server signs out their other
 /// phones; this one stays signed in.
 class ChangePasswordScreen extends ConsumerStatefulWidget {
-  const ChangePasswordScreen({super.key});
+  const ChangePasswordScreen({super.key, this.first = false});
+
+  /// HO set the current password, so the user has to choose their own before anything else opens.
+  final bool first;
 
   @override
   ConsumerState<ChangePasswordScreen> createState() => _ChangePasswordState();
@@ -29,6 +34,11 @@ class _ChangePasswordState extends ConsumerState<ChangePasswordScreen> with Form
     }
     super.dispose();
   }
+
+  @override
+  Future<void> closeForm(Object? result) =>
+      // The router opens the app once the session knows the password is the user's own.
+      widget.first ? ref.read(sessionProvider.notifier).passwordChanged() : super.closeForm(result);
 
   void _save() {
     _err.clear();
@@ -55,12 +65,20 @@ class _ChangePasswordState extends ConsumerState<ChangePasswordScreen> with Form
   Widget build(BuildContext context) {
     final toggle = TextLink(label: _show ? 'Hide' : 'Show', onTap: () => setState(() => _show = !_show));
     return FormPage(
-      title: 'Change password',
-      submitLabel: 'Change password',
+      title: widget.first ? 'Choose your password' : 'Change password',
+      submitLabel: widget.first ? 'Save and open the app' : 'Change password',
+      canClose: !widget.first,
+      trailing: widget.first ? TextLink(label: 'Sign out', onTap: () => signOutStaff(context, ref)) : null,
       submitting: submitting,
       onSubmit: _save,
       children: [
-        Text('Use at least 8 characters, with letters and numbers.', style: context.text.secondary),
+        Text(
+          [
+            if (widget.first) 'Head office gave you a password to start with. Choose your own to open the app.',
+            'Use at least 8 characters, with letters and numbers.',
+          ].join(' '),
+          style: context.text.secondary,
+        ),
         AppField(
           controller: _current,
           label: 'Current password',

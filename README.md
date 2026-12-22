@@ -44,7 +44,7 @@ Built so far:
 
 - Sign-in with email or mobile, then password, with the phone's device ID sent for admin approval.
 - Enquiry tracking: someone who applied signs in with their mobile and a code and sees where their application stands.
-- Opens offline using the last signed-in session.
+- Works without a network: leads, visits, the day plan and stores open with the last loaded data and say when it was saved; a check-in is kept on the phone and sent later; half-filled forms are offered back. Signing out deletes all of it.
 - Bottom tabs (Leads, Visits, Home, Onboard, Profile) shown according to the user's permissions; alerts open from the bell on Home.
 - Home with greeting, territory, lead counts and today's visits. Tapping a count opens Leads on that list.
 - Leads: search by name, mobile or lead number, filter by status, and open a lead to see contact details, the call centre's notes, shop details, onboarding progress and the timeline.
@@ -52,11 +52,11 @@ Built so far:
 - Visits: today, upcoming and done lists; schedule, reschedule and cancel; check in with GPS distance to the shop, mock-location detection, a photo and the site assessment; check out as qualified, follow-up, not qualified or dropped.
 - Lead page with everything the CRM shows: stage and time in it, source and campaign, RCM and territory, calls made, consent, timeline, all sources, and a map of the lead and the proposed store with directions in Google Maps.
 - My day: start and end the working day with a real GPS fix (mock locations refused); while it runs the route is recorded, in the background too, and sent in batches that wait out a lost connection.
-- Expenses: claims by station (HQ, Ex-HQ, Outstation) and type, travel mode and km, receipt photo above a set amount; drafts are edited, then submitted for the manager's approval.
-- Leave: casual, sick, earned or unpaid, half days, days taken this year, and cancelling before it starts.
+- Expenses: claims by station (HQ, Ex-HQ, Outstation) and type, travel mode and km, a receipt above a set amount; drafts are edited, then submitted for the manager's approval.
+- Leave: types set in the CRM, half days, days taken this year, a month calendar with leave marked by status, and cancelling before it starts.
 - Day plan with a map of today's stores and leads; store check-in and check-out with a summary; store tickets followed to resolution; a calendar of visits, callbacks, follow-ups, plans, leave and scheduled activities.
 - Coordinates only ever come from the phone's GPS; there are no typed or hand-picked locations.
-- Live alerts while the app is open: a 15-second check refreshes what a new alert touched and shows a toast that opens it. Push notifications for a closed app are built in and turn on with the Firebase settings below.
+- Live alerts while the app is open: a 15-second check refreshes what a new alert touched and shows a toast that opens it. Push notifications for a closed app, for staff and customers, are built in and turn on with the Firebase settings below.
 - Updates on Android: the app quietly checks GitHub Releases each time it opens or comes back to the front (at most every 15 minutes) and every 6 hours while it stays open. When a newer release is out it downloads the APK in the background, checks its SHA-256 against the release, then opens the update screen ready to install, once per release per launch (Home and Profile keep offering it). Offline or a failed download shows nothing; the next open tries again and reuses a finished download.
 - Profile tab with contact details, app version, a copyable device ID and sign out.
 - Light and dark themes that follow the phone setting.

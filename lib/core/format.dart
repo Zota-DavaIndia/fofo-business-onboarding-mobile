@@ -12,6 +12,18 @@ String formatDay(DateTime d) => '${d.day} ${_months[d.month - 1]} ${d.year}';
 /// "17 Oct 2026, 3:01 pm" in the phone's time zone.
 String formatDate(DateTime d) => '${formatDay(d)}, ${formatTime(d)}';
 
+/// "today at 3:01 pm", "yesterday at 3:01 pm", or "17 Oct at 3:01 pm".
+String formatWhen(DateTime d, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  final days = DateTime.utc(n.year, n.month, n.day).difference(DateTime.utc(d.year, d.month, d.day)).inDays;
+  final day = switch (days) {
+    0 => 'today',
+    1 => 'yesterday',
+    _ => formatShortDay(d),
+  };
+  return '$day at ${formatTime(d)}';
+}
+
 /// "17 Oct", or "17 Oct 2025" when it isn't this year.
 String formatShortDay(DateTime d) {
   final full = formatDay(d);

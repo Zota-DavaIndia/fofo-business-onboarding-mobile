@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/session.dart';
+import '../../core/storage/saved_data.dart';
 import '../../core/sync/live_refresh.dart';
 import '../leads/lead.dart' show Activity, date, str;
 
@@ -530,14 +531,18 @@ class OnboardingMasters {
   const OnboardingMasters({
     this.storeFormats = const [],
     this.documentTypes = const [],
-    this.paymentModes = const ['NEFT', 'RTGS', 'IMPS', 'UPI'],
-    this.dlForms = const ['Form 20', 'Form 21', 'Form 20/21'],
+    this.paymentModes = const [],
+    this.dlForms = const [],
   });
 
   final List<({String value, String label})> storeFormats;
   final List<DocType> documentTypes;
-  final List<String> paymentModes;
-  final List<String> dlForms;
+
+  /// How a transfer can be paid and which licence forms there are, from HO's lists.
+  final List<(String, String)> paymentModes;
+  final List<(String, String)> dlForms;
+
+  static List<(String, String)> _pairs(Object? raw) => [for (final v in (raw is List ? raw : const [])) ('$v', '$v')];
 
   factory OnboardingMasters.fromJson(Map<String, dynamic> j) => OnboardingMasters(
     storeFormats: [
@@ -548,12 +553,8 @@ class OnboardingMasters {
       for (final d in (j['document_types'] as List? ?? const []))
         if (d is Map<String, dynamic>) DocType.fromJson(d),
     ],
-    paymentModes: [
-      for (final m in (j['payment_modes'] as List? ?? const ['NEFT', 'RTGS', 'IMPS', 'UPI'])) '$m',
-    ],
-    dlForms: [
-      for (final f in (j['dl_forms'] as List? ?? const ['Form 20', 'Form 21', 'Form 20/21'])) '$f',
-    ],
+    paymentModes: _pairs(j['payment_modes']),
+    dlForms: _pairs(j['dl_forms']),
   );
 }
 
@@ -603,22 +604,25 @@ final franchiseFeeProvider = FutureProvider.autoDispose.family<Fee, int>((ref, i
   return Fee.fromJson(res.data);
 });
 
-final onboardingMastersProvider = FutureProvider.family<OnboardingMasters, String>((ref, model) async {
-  final res = await ref
-      .watch(apiClientProvider)
-      .get<Map<String, dynamic>>('/masters/onboarding', query: {'model': model});
-  return OnboardingMasters.fromJson(res.data);
+final onboardingMastersProvider = FutureProvider.family<OnboardingMasters, String>((ref, model) {
+  final api = ref.watch(apiClientProvider);
+  return loadOrSaved(
+    ref,
+    name: 'onboarding-lists/$model',
+    load: () => api.get('/masters/onboarding', query: {'model': model}),
+    parse: (data, _) => OnboardingMasters.fromJson(data as Map<String, dynamic>),
+  );
 });
 
 /// The documents one onboarding is asked for: a type HO made required after its documents were sent is optional there.
-final onboardingDocTypesProvider = FutureProvider.autoDispose.family<List<DocType>, ({int id, String model})>((
-  ref,
-  o,
-) async {
-  final res = await ref
-      .watch(apiClientProvider)
-      .get<Map<String, dynamic>>('/masters/onboarding', query: {'model': o.model, 'onboarding_id': o.id});
-  return OnboardingMasters.fromJson(res.data).documentTypes;
+final onboardingDocTypesProvider = FutureProvider.autoDispose.family<List<DocType>, ({int id, String model})>((ref, o) {
+  final api = ref.watch(apiClientProvider);
+  return loadOrSaved(
+    ref,
+    name: 'onboarding-documents/${o.id}',
+    load: () => api.get('/masters/onboarding', query: {'model': o.model, 'onboarding_id': o.id}),
+    parse: (data, _) => OnboardingMasters.fromJson(data as Map<String, dynamic>).documentTypes,
+  );
 });
 
 /// After a change to an onboarding: reload it, its lists and Home.

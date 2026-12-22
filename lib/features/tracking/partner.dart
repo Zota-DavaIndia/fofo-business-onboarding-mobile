@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/storage/saved_data.dart';
 import '../leads/lead.dart' show date, str;
 import '../onboarding/onboarding.dart';
 import 'track_session.dart';
@@ -142,8 +143,15 @@ final customerInboxProvider = FutureProvider.autoDispose<({List<CustomerNotice> 
   );
 });
 
-/// The lists the partner's forms are built from: store formats and the documents HO asks for.
-final partnerMastersProvider = FutureProvider.autoDispose<OnboardingMasters>((ref) async {
-  final res = await ref.watch(trackApiProvider).get<Map<String, dynamic>>('/partner/masters');
-  return OnboardingMasters.fromJson(res.data);
+/// The lists the partner's forms are built from: store formats, the documents HO asks for, licence forms
+/// and how a transfer can be paid.
+final partnerMastersProvider = FutureProvider.autoDispose<OnboardingMasters>((ref) {
+  final api = ref.watch(trackApiProvider);
+  return loadOrSaved(
+    ref,
+    name: 'partner-lists',
+    account: (ref) => ref.read(customerAccountProvider),
+    load: () => api.get('/partner/masters'),
+    parse: (data, _) => OnboardingMasters.fromJson(data as Map<String, dynamic>),
+  );
 });

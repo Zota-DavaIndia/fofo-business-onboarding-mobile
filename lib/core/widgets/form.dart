@@ -26,6 +26,8 @@ class FormPage extends StatelessWidget {
     required this.onSubmit,
     this.submitting = false,
     this.submitIcon,
+    this.canClose = true,
+    this.trailing,
   });
 
   final String title;
@@ -34,6 +36,10 @@ class FormPage extends StatelessWidget {
   final VoidCallback? onSubmit;
   final bool submitting;
   final AppIconData? submitIcon;
+
+  /// Off for a form the user has to finish before going on.
+  final bool canClose;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -44,7 +50,7 @@ class FormPage extends StatelessWidget {
           children: [AppButton(label: submitLabel, icon: submitIcon, loading: submitting, onPressed: onSubmit)],
         ),
         children: [
-          PageHeader(title, onBack: () => Navigator.of(context).maybePop()),
+          PageHeader(title, onBack: canClose ? () => Navigator.of(context).maybePop() : null, trailing: trailing),
           ...children,
         ],
       ),

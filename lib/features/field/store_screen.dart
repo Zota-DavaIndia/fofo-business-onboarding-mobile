@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:image_picker/image_picker.dart' hide PickedFile;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -11,14 +11,20 @@ import '../../core/format.dart';
 import '../../core/icons/app_icon.dart';
 import '../../core/masters.dart';
 import '../../core/network/api_client.dart';
+import '../../core/storage/saved_data.dart';
+import '../../core/sync/checkin_queue.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/widgets/file_pick.dart';
 import '../../core/widgets/form.dart';
+import '../../core/widgets/form_draft.dart';
+import '../../core/widgets/lists_pending.dart';
 import '../../core/widgets/map_view.dart';
 import '../../core/widgets/page.dart';
 import '../../core/widgets/skeleton.dart';
 import '../../core/widgets/submit.dart';
 import '../../core/widgets/widgets.dart';
+import '../visits/waiting_checkins.dart';
 import 'gps.dart';
 import 'plan.dart';
 import 'tickets_screen.dart';
@@ -35,7 +41,9 @@ class StoreScreen extends ConsumerStatefulWidget {
 
 class _StoreScreenState extends ConsumerState<StoreScreen> {
   bool _busy = false;
-  final _clientId = newClientId();
+
+  /// Kept until the check-in is through, so trying again never makes a second one.
+  String _clientId = newClientId();
 
   void _changed() {
     ref.invalidate(storeProvider(widget.id));
@@ -43,31 +51,42 @@ class _StoreScreenState extends ConsumerState<StoreScreen> {
     ref.invalidate(ticketsProvider);
   }
 
-  Future<void> _checkIn() async {
+  Future<void> _checkIn(StoreInfo store) async {
+    final api = ref.read(apiClientProvider);
+    final queue = ref.read(checkinQueueProvider.notifier);
     setState(() => _busy = true);
     try {
       final p = await readFix(context);
       if (p == null) return;
-      final res = await ref
-          .read(apiClientProvider)
-          .post<Map<String, dynamic>>(
-            '/stores/${widget.id}/checkin',
-            body: {
-              'latitude': p.latitude,
-              'longitude': p.longitude,
-              'accuracy_m': p.accuracy,
-              'is_mock_location': p.isMocked,
-              'client_uuid': _clientId,
-            },
-          );
-      _changed();
-      if (mounted) {
+      final body = <String, dynamic>{
+        'latitude': p.latitude,
+        'longitude': p.longitude,
+        'accuracy_m': p.accuracy,
+        'is_mock_location': p.isMocked,
+        'client_uuid': _clientId,
+        'captured_at': isoWithOffset(p.timestamp),
+      };
+      String done;
+      try {
+        final res = await api.post<Map<String, dynamic>>('/stores/${store.id}/checkin', body: body);
         final v = StoreVisitInfo.fromJson(res.data);
-        showSaved(
-          context,
-          v.geoVerified ? 'Checked in at the store' : 'Checked in · ${v.distanceM ?? '?'} m from the store pin',
+        done = v.geoVerified ? 'Checked in at the store' : 'Checked in · ${v.distanceM ?? '?'} m from the store pin';
+      } on ApiException catch (e) {
+        if (!e.isOffline) rethrow;
+        await queue.add(
+          id: _clientId,
+          place: CheckinPlace.store,
+          recordId: store.id,
+          name: store.name,
+          body: body,
+          capturedAt: p.timestamp,
         );
+        done = checkinKeptMessage;
       }
+      if (!mounted) return;
+      _clientId = newClientId();
+      _changed();
+      showSaved(context, done);
     } on ApiException catch (e) {
       if (mounted) showSaveError(context, e);
     } finally {
@@ -81,10 +100,14 @@ class _StoreScreenState extends ConsumerState<StoreScreen> {
     final canTicket = ref.watch(sessionProvider).value?.can(Perm.ticketsRaise) ?? false;
     final s = store.value;
     final open = s?.openVisit;
+    // One check-in at a time: the one made without a network goes first.
+    final waiting = ref.watch(
+      checkinQueueProvider.select((q) => q.any((i) => i.place == CheckinPlace.store && i.recordId == widget.id)),
+    );
     return PageBody(
       onRefresh: () => ref.refresh(storeProvider(widget.id).future),
       header: PageHeader('Store', onBack: () => Navigator.of(context).maybePop()),
-      bottom: s == null
+      bottom: s == null || (waiting && open == null && !canTicket)
           ? null
           : ActionBar(
               children: [
@@ -102,25 +125,29 @@ class _StoreScreenState extends ConsumerState<StoreScreen> {
                           },
                         ),
                       ),
-                      const SizedBox(width: Space.sm),
+                      if (open != null || !waiting) const SizedBox(width: Space.sm),
                     ],
-                    Expanded(
-                      child: open == null
-                          ? AppButton(
-                              label: 'Check in',
-                              icon: AppIcons.locate,
-                              loading: _busy,
-                              onPressed: _busy ? null : _checkIn,
-                            )
-                          : AppButton(
-                              label: 'Check out',
-                              icon: AppIcons.check,
-                              onPressed: () async {
-                                final saved = await pushForm<bool>(context, StoreCheckOutScreen(visit: open, store: s));
-                                if (saved == true) _changed();
-                              },
-                            ),
-                    ),
+                    if (open != null || !waiting)
+                      Expanded(
+                        child: open == null
+                            ? AppButton(
+                                label: 'Check in',
+                                icon: AppIcons.locate,
+                                loading: _busy,
+                                onPressed: _busy ? null : () => _checkIn(s),
+                              )
+                            : AppButton(
+                                label: 'Check out',
+                                icon: AppIcons.check,
+                                onPressed: () async {
+                                  final saved = await pushForm<bool>(
+                                    context,
+                                    StoreCheckOutScreen(visit: open, store: s),
+                                  );
+                                  if (saved == true) _changed();
+                                },
+                              ),
+                      ),
                   ],
                 ),
               ],
@@ -138,6 +165,8 @@ class _StoreScreenState extends ConsumerState<StoreScreen> {
           ),
         ],
         data: (s) => [
+          ...savedNote(ref, ['store/${widget.id}']),
+          ...waitingCheckins(ref, place: CheckinPlace.store, recordId: widget.id),
           Row(
             children: [
               Initials(s.name, size: 52),
@@ -256,10 +285,16 @@ class StoreCheckOutScreen extends ConsumerStatefulWidget {
   ConsumerState<StoreCheckOutScreen> createState() => _StoreCheckOutScreenState();
 }
 
-class _StoreCheckOutScreenState extends ConsumerState<StoreCheckOutScreen> with FormSubmit {
+class _StoreCheckOutScreenState extends ConsumerState<StoreCheckOutScreen> with FormSubmit, FormDraft {
   final _summary = TextEditingController();
   final _feedback = TextEditingController();
   String? _err;
+
+  @override
+  String get draftKey => 'store-checkout-${widget.visit.id}';
+
+  @override
+  Map<String, TextEditingController> get draftText => {'summary': _summary, 'feedback': _feedback};
 
   @override
   void dispose() {
@@ -281,6 +316,7 @@ class _StoreCheckOutScreenState extends ConsumerState<StoreCheckOutScreen> with 
         body: {'summary': _summary.text.trim(), 'feedback': fb.isEmpty ? null : fb},
       ),
       done: 'Checked out',
+      offline: checkoutNeedsNetwork,
     );
   }
 
@@ -293,6 +329,7 @@ class _StoreCheckOutScreenState extends ConsumerState<StoreCheckOutScreen> with 
       submitting: submitting,
       onSubmit: _save,
       children: [
+        ...draftOffer(),
         Text('${widget.store.name} · in since ${formatTime(widget.visit.checkedInAt)}', style: context.text.label),
         AppField(
           controller: _summary,
@@ -329,15 +366,51 @@ class RaiseTicketScreen extends ConsumerStatefulWidget {
   ConsumerState<RaiseTicketScreen> createState() => _RaiseTicketScreenState();
 }
 
-class _RaiseTicketScreenState extends ConsumerState<RaiseTicketScreen> with FormSubmit {
+class _RaiseTicketScreenState extends ConsumerState<RaiseTicketScreen> with FormSubmit, FormDraft {
   String? _category;
   String? _subTopic;
   bool _high = false;
   final _subject = TextEditingController();
   final _description = TextEditingController();
-  XFile? _photo;
-  final _clientId = newClientId();
+  PickedFile? _photo;
+  String _clientId = newClientId();
   final _err = <String, String>{};
+
+  @override
+  String get draftKey => 'ticket-${widget.store.id}';
+
+  @override
+  Map<String, TextEditingController> get draftText => {'subject': _subject, 'description': _description};
+
+  @override
+  Map<String, Object?> draftChoices() => {
+    'client_id': _clientId,
+    'category': _category,
+    'sub_topic': _subTopic,
+    'high': _high,
+    'photo': FormDraft.fileJson(_photo),
+  };
+
+  @override
+  void restoreChoices(Map<String, dynamic> saved) {
+    _clientId = saved['client_id'] as String? ?? _clientId;
+    _category = saved['category'] as String?;
+    _subTopic = saved['sub_topic'] as String?;
+    _high = saved['high'] == true;
+    _photo = saved['photo'] as PickedFile?;
+  }
+
+  Future<void> _pickPhoto() async {
+    XFile? f;
+    try {
+      f = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1600, imageQuality: 80);
+    } catch (_) {
+      f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1600, imageQuality: 80);
+    }
+    if (f == null || !mounted) return;
+    final kept = await keepForDraft(PickedFile(f.path, f.name));
+    if (mounted) setState(() => _photo = kept);
+  }
 
   @override
   void dispose() {
@@ -348,32 +421,28 @@ class _RaiseTicketScreenState extends ConsumerState<RaiseTicketScreen> with Form
 
   String? _e(String k) => _err[k] ?? fieldError(k);
 
-  void _save() {
+  void _save(FieldOptions opts) {
+    final category = listed(_category, opts.ticketCategories);
+    final subTopics = opts.ticketSubTopics[category] ?? const <String>[];
+    final subTopic = subTopics.contains(_subTopic) ? _subTopic : null;
     setState(() {
       _err.clear();
-      if (_category == null) _err['category'] = 'Choose what the issue is about.';
-      if (_category != null && _subTopics.isNotEmpty && _subTopic == null) _err['sub_topic'] = 'Choose the sub-topic.';
+      if (category == null) _err['category'] = 'Choose what the issue is about.';
+      if (subTopics.isNotEmpty && subTopic == null) _err['sub_topic'] = 'Choose the sub-topic.';
       if (_subject.text.trim().length < 3) _err['subject'] = 'Say what the problem is.';
     });
     if (_err.isNotEmpty) return;
     final desc = _description.text.trim();
     submit((api) async {
       String? photoId;
-      if (_photo case final p?) {
-        final up = await api.upload<Map<String, dynamic>>(
-          '/uploads',
-          filePath: p.path,
-          fields: {'purpose': 'ticket_photo'},
-        );
-        photoId = '${up.data['id']}';
-      }
+      if (_photo case final p?) photoId = await uploadFile(api, p, 'ticket_photo');
       return api.post<Object?>(
         '/tickets',
         body: {
           'client_uuid': _clientId,
           'partner_id': widget.store.id,
-          'category': _category,
-          'sub_topic': ?_subTopic,
+          'category': category,
+          'sub_topic': ?subTopic,
           'priority': _high ? 'high' : 'normal',
           'subject': _subject.text.trim(),
           'description': desc.isEmpty ? null : desc,
@@ -383,35 +452,38 @@ class _RaiseTicketScreenState extends ConsumerState<RaiseTicketScreen> with Form
     }, done: 'Ticket raised');
   }
 
-  List<String> get _subTopics =>
-      (ref.read(appConfigProvider).value ?? const AppConfig()).field.ticketSubTopics[_category] ?? const [];
-
   @override
   Widget build(BuildContext context) {
-    final opts = (ref.watch(appConfigProvider).value ?? const AppConfig()).field;
+    final config = ref.watch(appConfigProvider);
+    final opts = config.value?.field ?? const FieldOptions();
     final cats = opts.ticketCategories;
-    final subs = opts.ticketSubTopics[_category] ?? const <String>[];
+    final category = listed(_category, cats);
+    final subs = opts.ticketSubTopics[category] ?? const <String>[];
     return FormPage(
       title: 'Raise ticket',
       submitLabel: 'Raise ticket',
       submitting: submitting,
-      onSubmit: _save,
+      onSubmit: cats.isEmpty ? null : () => _save(opts),
       children: [
+        ...draftOffer(),
         Text(widget.store.name, style: context.text.label),
-        ChoiceGroup<String>(
-          label: 'About',
-          options: cats,
-          value: _category,
-          onChanged: (v) => setState(() {
-            if (v != _category) _subTopic = null;
-            _category = v;
-          }),
-          errorText: _e('category'),
-        ),
+        if (cats.isEmpty)
+          ListsPending(config, onRetry: () => ref.invalidate(appConfigProvider))
+        else
+          ChoiceGroup<String>(
+            label: 'About',
+            options: cats,
+            value: category,
+            onChanged: (v) => setState(() {
+              if (v != _category) _subTopic = null;
+              _category = v;
+            }),
+            errorText: _e('category'),
+          ),
         if (subs.isNotEmpty)
           PickerField(
             label: 'Sub-topic',
-            value: _subTopic,
+            value: subs.contains(_subTopic) ? _subTopic : null,
             hint: 'Choose a sub-topic',
             errorText: _e('sub_topic'),
             onTap: () async {
@@ -486,20 +558,7 @@ class _RaiseTicketScreenState extends ConsumerState<RaiseTicketScreen> with Form
             ],
           )
         else
-          AppButton(
-            label: 'Add a photo',
-            icon: AppIcons.camera,
-            kind: ButtonKind.secondary,
-            onPressed: () async {
-              try {
-                final f = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1600, imageQuality: 80);
-                if (f != null && mounted) setState(() => _photo = f);
-              } catch (_) {
-                final f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1600, imageQuality: 80);
-                if (f != null && mounted) setState(() => _photo = f);
-              }
-            },
-          ),
+          AppButton(label: 'Add a photo', icon: AppIcons.camera, kind: ButtonKind.secondary, onPressed: _pickPhoto),
       ],
     );
   }

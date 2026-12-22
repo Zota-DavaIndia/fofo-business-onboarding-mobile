@@ -2,20 +2,26 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:image_picker/image_picker.dart' hide PickedFile;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/auth/session.dart';
 import '../../core/format.dart';
 import '../../core/icons/app_icon.dart';
 import '../../core/masters.dart';
+import '../../core/network/api_client.dart';
+import '../../core/sync/checkin_queue.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/widgets/file_pick.dart';
 import '../../core/widgets/form.dart';
+import '../../core/widgets/form_draft.dart';
+import '../../core/widgets/lists_pending.dart';
 import '../../core/widgets/submit.dart';
 import '../../core/widgets/widgets.dart';
 import '../leads/lead.dart';
 import 'visit.dart';
+import 'waiting_checkins.dart';
 import '../../core/widgets/toast.dart';
 
 /// Schedule a visit for [lead], or move [visit] to a new time.
@@ -29,13 +35,28 @@ class ScheduleVisitScreen extends ConsumerStatefulWidget {
   ConsumerState<ScheduleVisitScreen> createState() => _ScheduleVisitScreenState();
 }
 
-class _ScheduleVisitScreenState extends ConsumerState<ScheduleVisitScreen> with FormSubmit {
+class _ScheduleVisitScreenState extends ConsumerState<ScheduleVisitScreen> with FormSubmit, FormDraft {
   late DateTime? _at = widget.visit?.scheduledAt;
   late final _notes = TextEditingController(text: widget.visit?.notes ?? '');
-  final _clientId = newClientId();
+  String _clientId = newClientId();
   String? _localError;
 
   bool get _moving => widget.visit != null;
+
+  @override
+  String get draftKey => _moving ? 'visit-${widget.visit!.id}' : 'visit-for-${widget.lead.id}';
+
+  @override
+  Map<String, TextEditingController> get draftText => {'notes': _notes};
+
+  @override
+  Map<String, Object?> draftChoices() => {'client_id': _clientId, 'at': _at?.toIso8601String()};
+
+  @override
+  void restoreChoices(Map<String, dynamic> saved) {
+    _clientId = saved['client_id'] as String? ?? _clientId;
+    _at = draftDate(saved['at']);
+  }
 
   @override
   void dispose() {
@@ -78,6 +99,7 @@ class _ScheduleVisitScreenState extends ConsumerState<ScheduleVisitScreen> with 
       submitting: submitting,
       onSubmit: _save,
       children: [
+        ...draftOffer(),
         Text(
           [widget.lead.name, ?(widget.lead.address ?? widget.visit?.address)].join(' · '),
           style: context.text.label,
@@ -198,9 +220,9 @@ class CheckInScreen extends ConsumerStatefulWidget {
   ConsumerState<CheckInScreen> createState() => _CheckInScreenState();
 }
 
-class _CheckInScreenState extends ConsumerState<CheckInScreen> with FormSubmit {
+class _CheckInScreenState extends ConsumerState<CheckInScreen> with FormSubmit, FormDraft {
   _Fix _fix = const _Locating();
-  XFile? _photo;
+  PickedFile? _photo;
   String? _footfall;
   late String? _investment = switch (widget.lead.investmentReady) {
     'yes' || 'no' || 'maybe' => widget.lead.investmentReady,
@@ -227,10 +249,44 @@ class _CheckInScreenState extends ConsumerState<CheckInScreen> with FormSubmit {
   /// be somewhere else; its pin then stays as it was.
   bool _storeHere = true;
 
-  final _clientId = newClientId();
+  String _clientId = newClientId();
   String? _localError;
 
   static const _footfalls = [('low', 'Low'), ('medium', 'Medium'), ('high', 'High')];
+
+  @override
+  String get draftKey => 'checkin-${widget.lead.id}';
+
+  @override
+  Map<String, TextEditingController> get draftText => {
+    'area': _area,
+    'frontage': _frontage,
+    'hospitals': _hospitals,
+    'pharmacies': _pharmacies,
+    'notes': _notes,
+    'store_address': _storeAddress,
+    'store_landmark': _storeLandmark,
+    'store_pincode': _storePincode,
+  };
+
+  // The location isn't kept: it is read again, where the user is then.
+  @override
+  Map<String, Object?> draftChoices() => {
+    'client_id': _clientId,
+    'footfall': _footfall,
+    'investment': _investment,
+    'store_here': _storeHere,
+    'photo': FormDraft.fileJson(_photo),
+  };
+
+  @override
+  void restoreChoices(Map<String, dynamic> saved) {
+    _clientId = saved['client_id'] as String? ?? _clientId;
+    _footfall = saved['footfall'] as String?;
+    _investment = saved['investment'] as String?;
+    _storeHere = saved['store_here'] != false;
+    _photo = saved['photo'] as PickedFile?;
+  }
 
   @override
   void initState() {
@@ -264,14 +320,16 @@ class _CheckInScreenState extends ConsumerState<CheckInScreen> with FormSubmit {
           .get<Map<String, dynamic>>('/geo/address', query: {'lat': p.latitude, 'lng': p.longitude});
       if (!mounted || !_storeHere) return;
       var filled = false;
-      if (res.data['address'] case final String address when _storeAddress.text.trim().isEmpty) {
-        _storeAddress.text = address;
-        filled = true;
-      }
-      if (res.data['pincode'] case final String pincode when _storePincode.text.trim().isEmpty) {
-        _storePincode.text = pincode;
-        filled = true;
-      }
+      fillByItself(() {
+        if (res.data['address'] case final String address when _storeAddress.text.trim().isEmpty) {
+          _storeAddress.text = address;
+          filled = true;
+        }
+        if (res.data['pincode'] case final String pincode when _storePincode.text.trim().isEmpty) {
+          _storePincode.text = pincode;
+          filled = true;
+        }
+      });
       if (filled) setState(() => _filledFromGps = true);
     } catch (_) {
       // not set up on the server, or offline
@@ -303,7 +361,9 @@ class _CheckInScreenState extends ConsumerState<CheckInScreen> with FormSubmit {
   Future<void> _pickPhoto(ImageSource source) async {
     try {
       final file = await ImagePicker().pickImage(source: source, maxWidth: 1600, imageQuality: 80);
-      if (file != null && mounted) setState(() => _photo = file);
+      if (file == null || !mounted) return;
+      final kept = await keepForDraft(PickedFile(file.path, file.name));
+      if (mounted) setState(() => _photo = kept);
     } catch (_) {
       if (!mounted) return;
       showToast(
@@ -325,42 +385,56 @@ class _CheckInScreenState extends ConsumerState<CheckInScreen> with FormSubmit {
     setState(() => _localError = null);
     final p = fix.position;
     String? t(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
-    submit((api) async {
-      String? photoId;
-      if (_photo case final photo?) {
-        final up = await api.upload<Map<String, dynamic>>(
-          '/uploads',
-          filePath: photo.path,
-          fields: {'purpose': 'visit_photo'},
-        );
-        photoId = '${up.data['id']}';
-      }
-      return api.post<dynamic>(
-        '/leads/${widget.lead.id}/visits',
-        body: {
-          'kind': 'checkin',
-          'client_uuid': _clientId,
-          'captured_at': isoWithOffset(p.timestamp),
-          'latitude': p.latitude,
-          'longitude': p.longitude,
-          'gps_accuracy_m': p.accuracy,
-          'is_mock_location': p.isMocked,
-          'photo_upload_id': ?photoId,
-          'shop_area_sqft': ?int.tryParse(_area.text.trim()),
-          'frontage_ft': ?int.tryParse(_frontage.text.trim()),
-          'footfall': ?_footfall,
-          'nearby_hospitals': ?t(_hospitals),
-          'competing_pharmacies': ?t(_pharmacies),
-          'investment_confirmed': ?_investment,
-          'notes': ?t(_notes),
-          'store_address': ?t(_storeAddress),
-          'store_landmark': ?t(_storeLandmark),
-          'store_pincode': ?t(_storePincode),
-          // The store pin is only ever the phone's real position.
-          if (_storeHere) ...{'store_latitude': p.latitude, 'store_longitude': p.longitude},
-        },
-      );
-    }, done: 'Checked in');
+    final queue = ref.read(checkinQueueProvider.notifier);
+    final photo = _photo;
+    final body = <String, dynamic>{
+      'kind': 'checkin',
+      'client_uuid': _clientId,
+      'captured_at': isoWithOffset(p.timestamp),
+      'latitude': p.latitude,
+      'longitude': p.longitude,
+      'gps_accuracy_m': p.accuracy,
+      'is_mock_location': p.isMocked,
+      'shop_area_sqft': ?int.tryParse(_area.text.trim()),
+      'frontage_ft': ?int.tryParse(_frontage.text.trim()),
+      'footfall': ?_footfall,
+      'nearby_hospitals': ?t(_hospitals),
+      'competing_pharmacies': ?t(_pharmacies),
+      'investment_confirmed': ?_investment,
+      'notes': ?t(_notes),
+      'store_address': ?t(_storeAddress),
+      'store_landmark': ?t(_storeLandmark),
+      'store_pincode': ?t(_storePincode),
+      // The store pin is only ever the phone's real position.
+      if (_storeHere) ...{'store_latitude': p.latitude, 'store_longitude': p.longitude},
+    };
+    submit(
+      (api) async {
+        String? photoId;
+        try {
+          if (photo != null) photoId = await uploadFile(api, photo, 'visit_photo');
+          return await api.post<dynamic>(
+            '/leads/${widget.lead.id}/visits',
+            body: {...body, 'photo_upload_id': ?photoId},
+          );
+        } on ApiException catch (e) {
+          if (!e.isOffline) rethrow;
+          // No network: keep it on the phone and send it later, as the same check-in.
+          return queue.add(
+            id: _clientId,
+            place: CheckinPlace.lead,
+            recordId: widget.lead.id,
+            name: widget.lead.name,
+            body: body,
+            capturedAt: p.timestamp,
+            photoPath: photo?.path,
+            uploadId: photoId,
+          );
+        }
+      },
+      done: 'Checked in',
+      message: (saved) => saved is WaitingCheckin ? checkinKeptMessage : 'Checked in',
+    );
   }
 
   @override
@@ -373,6 +447,7 @@ class _CheckInScreenState extends ConsumerState<CheckInScreen> with FormSubmit {
       submitting: submitting,
       onSubmit: _save,
       children: [
+        ...draftOffer(),
         Text(widget.lead.name, style: context.text.label),
         _LocationCard(fix: _fix, lead: widget.lead, config: config, onRetry: _locate),
         if (_localError != null) Text(_localError!, style: context.text.label.copyWith(color: context.colors.danger)),
@@ -639,14 +714,36 @@ class CheckOutScreen extends ConsumerStatefulWidget {
   ConsumerState<CheckOutScreen> createState() => _CheckOutScreenState();
 }
 
-class _CheckOutScreenState extends ConsumerState<CheckOutScreen> with FormSubmit {
+class _CheckOutScreenState extends ConsumerState<CheckOutScreen> with FormSubmit, FormDraft {
   String? _outcome;
   String? _reason;
   DateTime? _nextVisit;
   final _summary = TextEditingController();
-  final _clientId = newClientId();
+  String _clientId = newClientId();
   String? _localError;
   String? _summaryError;
+
+  @override
+  String get draftKey => 'checkout-${widget.visit.id}';
+
+  @override
+  Map<String, TextEditingController> get draftText => {'summary': _summary};
+
+  @override
+  Map<String, Object?> draftChoices() => {
+    'client_id': _clientId,
+    'outcome': _outcome,
+    'reason': _reason,
+    'next_visit': _nextVisit?.toIso8601String(),
+  };
+
+  @override
+  void restoreChoices(Map<String, dynamic> saved) {
+    _clientId = saved['client_id'] as String? ?? _clientId;
+    _outcome = saved['outcome'] as String?;
+    _reason = saved['reason'] as String?;
+    _nextVisit = draftDate(saved['next_visit']);
+  }
 
   @override
   void dispose() {
@@ -682,13 +779,15 @@ class _CheckOutScreenState extends ConsumerState<CheckOutScreen> with FormSubmit
         },
       ),
       done: 'Checked out',
+      offline: checkoutNeedsNetwork,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final v = widget.visit;
-    final statuses = ref.watch(statusesProvider).value ?? const {};
+    final lists = ref.watch(statusesProvider);
+    final statuses = lists.value ?? const {};
     final reasons = switch (_outcome) {
       'not_qualified' => statuses['NOT_QUALIFIED']?.reasons ?? const <String>[],
       'dropped' => statuses['DROPPED']?.reasons ?? const <String>[],
@@ -714,6 +813,7 @@ class _CheckOutScreenState extends ConsumerState<CheckOutScreen> with FormSubmit
       submitting: submitting,
       onSubmit: _save,
       children: [
+        ...draftOffer(),
         Text(
           [
             v.leadName,
@@ -750,6 +850,8 @@ class _CheckOutScreenState extends ConsumerState<CheckOutScreen> with FormSubmit
               if (d != null) setState(() => _nextVisit = d);
             },
           ),
+        if ((_outcome == 'not_qualified' || _outcome == 'dropped') && reasons.isEmpty)
+          ListsPending(lists, onRetry: () => ref.invalidate(statusesProvider)),
         if (reasons.isNotEmpty)
           ChoiceGroup<String>(
             label: 'Reason',

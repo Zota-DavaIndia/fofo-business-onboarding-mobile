@@ -10,6 +10,7 @@ import '../../core/widgets/form.dart';
 import '../../core/widgets/page.dart';
 import '../../core/widgets/widgets.dart';
 import 'change_password_screen.dart';
+import 'sign_out.dart';
 import '../../core/widgets/toast.dart';
 import '../update/update_screen.dart';
 
@@ -85,7 +86,7 @@ class ProfileScreen extends ConsumerWidget {
           label: 'Sign out',
           kind: ButtonKind.secondary,
           icon: AppIcons.logout,
-          onPressed: () => ref.read(sessionProvider.notifier).logout(),
+          onPressed: () => signOutStaff(context, ref),
         ),
       ],
     );

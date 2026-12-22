@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/session.dart';
 import '../../core/masters.dart';
+import '../../core/storage/saved_data.dart';
 import '../../core/sync/live_refresh.dart';
 import '../leads/lead.dart' show date, str;
 
@@ -143,7 +144,7 @@ final visitsTabProvider = NotifierProvider<VisitsTabNotifier, VisitsTab>(VisitsT
 
 /// The list for one tab. Today and upcoming run earliest first; done runs
 /// newest first.
-final visitsProvider = FutureProvider.autoDispose.family<List<Visit>, VisitsTab>((ref, tab) async {
+final visitsProvider = FutureProvider.autoDispose.family<List<Visit>, VisitsTab>((ref, tab) {
   ref.watch(liveSignalProvider(LiveTopic.visits));
   final api = ref.watch(apiClientProvider);
   final now = DateTime.now();
@@ -156,23 +157,53 @@ final visitsProvider = FutureProvider.autoDispose.family<List<Visit>, VisitsTab>
     },
     VisitsTab.done => {'status': VisitStatus.completed},
   };
-  final res = await api.get<List<dynamic>>('/visits', query: query);
-  final list = _parse(res.data).where((v) => v.status != VisitStatus.cancelled).toList()..sort(_byTime);
-  return tab == VisitsTab.done ? list.reversed.toList() : list;
+  List<Visit> shown(Object? data) {
+    final list = _parse(data as List).where((v) => v.status != VisitStatus.cancelled).toList()..sort(_byTime);
+    return tab == VisitsTab.done ? list.reversed.toList() : list;
+  }
+
+  final today = isoDay(now);
+  return loadOrSaved(
+    ref,
+    name: 'visits/${tab.name}',
+    key: tab == VisitsTab.today ? 'visits/today/$today' : null,
+    load: () => api.get('/visits', query: query),
+    parse: (data, _) => shown(data),
+    // A new day without a network: what was planned for it, from the saved Upcoming list.
+    orElse: (store, account) async {
+      final next = tab == VisitsTab.today ? await savedList(store, account, 'visits/upcoming') : null;
+      if (next == null) return null;
+      return (
+        value: shown([
+          for (final v in next.rows)
+            if (date(v['scheduled_at']) case final at? when isoDay(at) == today) v,
+        ]),
+        at: next.at,
+      );
+    },
+  );
 });
 
 /// Check-ins not yet checked out. Usually none or one.
-final openVisitsProvider = FutureProvider.autoDispose<List<Visit>>((ref) async {
+final openVisitsProvider = FutureProvider.autoDispose<List<Visit>>((ref) {
   ref.watch(liveSignalProvider(LiveTopic.visits));
-  final res = await ref
-      .watch(apiClientProvider)
-      .get<List<dynamic>>('/visits', query: {'status': VisitStatus.checkedIn});
-  return _parse(res.data);
+  final api = ref.watch(apiClientProvider);
+  return loadOrSaved(
+    ref,
+    name: 'visits/open',
+    load: () => api.get('/visits', query: {'status': VisitStatus.checkedIn}),
+    parse: (data, _) => _parse(data as List),
+  );
 });
 
 /// All visits of one lead.
-final leadVisitsProvider = FutureProvider.autoDispose.family<List<Visit>, int>((ref, leadId) async {
+final leadVisitsProvider = FutureProvider.autoDispose.family<List<Visit>, int>((ref, leadId) {
   ref.watch(liveSignalProvider(LiveTopic.visits));
-  final res = await ref.watch(apiClientProvider).get<List<dynamic>>('/leads/$leadId/visits');
-  return _parse(res.data)..sort(_byTime);
+  final api = ref.watch(apiClientProvider);
+  return loadOrSaved(
+    ref,
+    name: 'lead/$leadId/visits',
+    load: () => api.get('/leads/$leadId/visits'),
+    parse: (data, _) => _parse(data as List)..sort(_byTime),
+  );
 });

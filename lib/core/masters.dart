@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'auth/session.dart';
 import 'network/api_client.dart';
+import 'storage/saved_data.dart';
 
 /// A lead status from `/masters/statuses`: where it can move next and,
 /// for exits, the reasons to pick from.
@@ -71,34 +72,17 @@ class AppConfig {
   );
 }
 
-/// `{code, label}` choice lists for expenses and leave, from `GET /app/config`.
+/// `{code, label}` choice lists for expenses, leave and tickets, from `GET /app/config`. HO edits them in the
+/// CRM; the app has no copy of its own, so a form waits for them (see `ListsPending`).
 class FieldOptions {
   const FieldOptions({
-    this.stations = const [('hq', 'HQ'), ('ex_hq', 'Ex-HQ'), ('outstation', 'Outstation')],
-    this.categories = const [
-      ('travel', 'Travel'),
-      ('food', 'Food'),
-      ('lodging', 'Lodging'),
-      ('phone', 'Phone'),
-      ('other', 'Other'),
-    ],
-    this.travelModes = const [
-      ('bike', 'Bike'),
-      ('car', 'Car'),
-      ('bus', 'Bus'),
-      ('train', 'Train'),
-      ('auto', 'Auto'),
-      ('other', 'Other'),
-    ],
-    this.leaveTypes = const [('casual', 'Casual'), ('sick', 'Sick'), ('earned', 'Earned'), ('unpaid', 'Unpaid')],
-    this.receiptOver = 500,
-    this.ticketCategories = const [
-      ('product', 'Product'),
-      ('software', 'Billing software'),
-      ('dispatch', 'Dispatch'),
-      ('accounts', 'Accounts'),
-      ('other', 'Other'),
-    ],
+    this.stations = const [],
+    this.categories = const [],
+    this.travelModes = const [],
+    this.leaveTypes = const [],
+    this.receiptOver,
+    this.maxFiles = 3,
+    this.ticketCategories = const [],
     this.activityTypes = const [],
     this.ticketSubTopics = const {},
   });
@@ -108,8 +92,11 @@ class FieldOptions {
   final List<(String, String)> travelModes;
   final List<(String, String)> leaveTypes;
 
-  /// A claim above this needs a receipt photo.
-  final double receiptOver;
+  /// A claim above this needs a receipt photo. Null: the CRM didn't say, and checks it itself.
+  final double? receiptOver;
+
+  /// Files allowed on one claim. A CRM from before this setting allows three.
+  final int maxFiles;
   final List<(String, String)> ticketCategories;
 
   /// Kinds of activity HO lists on the CRM's Field rules page. Empty: the form asks for none.
@@ -118,51 +105,63 @@ class FieldOptions {
   /// Ticket topic code → its sub-topics, from HO's lists. A topic with none asks for no sub-topic.
   final Map<String, List<String>> ticketSubTopics;
 
-  static List<(String, String)> _opts(Object? raw, List<(String, String)> fallback) {
-    final out = <(String, String)>[
-      for (final o in (raw is List ? raw : const []))
-        if (o is Map && o['code'] != null) ('${o['code']}', '${o['label'] ?? o['code']}'),
-    ];
-    return out.isEmpty ? fallback : out;
-  }
+  bool get canClaim => stations.isNotEmpty && categories.isNotEmpty;
 
-  factory FieldOptions.fromJson(Map<String, dynamic> j) {
-    const d = FieldOptions();
-    return FieldOptions(
-      stations: _opts(j['expense_stations'], d.stations),
-      categories: _opts(j['expense_categories'], d.categories),
-      travelModes: _opts(j['travel_modes'], d.travelModes),
-      leaveTypes: _opts(j['leave_types'], d.leaveTypes),
-      receiptOver: (j['expense_receipt_over'] as num?)?.toDouble() ?? d.receiptOver,
-      ticketCategories: _opts(j['ticket_categories'], d.ticketCategories),
-      activityTypes: [for (final t in (j['activity_types'] as List? ?? const [])) '$t'],
-      ticketSubTopics: {
-        if (j['ticket_sub_topics'] case final Map<String, dynamic> m)
-          for (final e in m.entries) e.key: [for (final s in (e.value as List? ?? const [])) '$s'],
-      },
-    );
-  }
+  static List<(String, String)> _opts(Object? raw) => [
+    for (final o in (raw is List ? raw : const []))
+      if (o is Map && o['code'] != null) ('${o['code']}', '${o['label'] ?? o['code']}'),
+  ];
+
+  factory FieldOptions.fromJson(Map<String, dynamic> j) => FieldOptions(
+    stations: _opts(j['expense_stations']),
+    categories: _opts(j['expense_categories']),
+    travelModes: _opts(j['travel_modes']),
+    leaveTypes: _opts(j['leave_types']),
+    receiptOver: (j['expense_receipt_over'] as num?)?.toDouble(),
+    maxFiles: (j['expense_max_files'] as num?)?.toInt() ?? 3,
+    ticketCategories: _opts(j['ticket_categories']),
+    activityTypes: [for (final t in (j['activity_types'] as List? ?? const [])) '$t'],
+    ticketSubTopics: {
+      if (j['ticket_sub_topics'] case final Map<String, dynamic> m)
+        for (final e in m.entries) e.key: [for (final s in (e.value as List? ?? const [])) '$s'],
+    },
+  );
 }
 
-final appConfigProvider = FutureProvider<AppConfig>((ref) async {
-  final res = await ref.watch(apiClientProvider).get<Map<String, dynamic>>('/app/config');
-  return AppConfig.fromJson(res.data);
+final appConfigProvider = FutureProvider<AppConfig>((ref) {
+  final api = ref.watch(apiClientProvider);
+  return loadOrSaved(
+    ref,
+    name: 'app-config',
+    load: () => api.get('/app/config'),
+    parse: (data, _) => AppConfig.fromJson(data as Map<String, dynamic>),
+  );
 });
 
-final statusesProvider = FutureProvider<Map<String, StatusDef>>((ref) async {
-  final res = await ref.watch(apiClientProvider).get<List<dynamic>>('/masters/statuses');
-  return {
-    for (final s in res.data)
-      if (s is Map<String, dynamic>) '${s['code']}': StatusDef.fromJson(s),
-  };
+final statusesProvider = FutureProvider<Map<String, StatusDef>>((ref) {
+  final api = ref.watch(apiClientProvider);
+  return loadOrSaved(
+    ref,
+    name: 'statuses',
+    load: () => api.get('/masters/statuses'),
+    parse: (data, _) => {
+      for (final s in data as List)
+        if (s is Map<String, dynamic>) '${s['code']}': StatusDef.fromJson(s),
+    },
+  );
 });
 
-final sourcesProvider = FutureProvider<List<Choice>>((ref) async {
-  final res = await ref.watch(apiClientProvider).get<List<dynamic>>('/masters/sources');
-  return [
-    for (final s in res.data)
-      if (s is Map) (value: '${s['code']}', label: '${s['label'] ?? s['code']}'),
-  ];
+final sourcesProvider = FutureProvider<List<Choice>>((ref) {
+  final api = ref.watch(apiClientProvider);
+  return loadOrSaved(
+    ref,
+    name: 'sources',
+    load: () => api.get('/masters/sources'),
+    parse: (data, _) => [
+      for (final s in data as List)
+        if (s is Map) (value: '${s['code']}', label: '${s['label'] ?? s['code']}'),
+    ],
+  );
 });
 
 /// People a lead can be handed to.

@@ -9,6 +9,8 @@ import '../../core/auth/permissions.dart';
 import '../../core/auth/session.dart';
 import '../../core/format.dart';
 import '../../core/icons/app_icon.dart';
+import '../../core/storage/saved_data.dart';
+import '../../core/sync/checkin_queue.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/form.dart';
@@ -18,6 +20,7 @@ import '../../core/widgets/skeleton.dart';
 import '../../core/widgets/widgets.dart';
 import '../visits/visit.dart';
 import '../visits/visit_forms.dart';
+import '../visits/waiting_checkins.dart';
 import 'lead.dart';
 import 'lead_actions.dart';
 import 'lead_status.dart';
@@ -70,6 +73,8 @@ class LeadDetailScreen extends ConsumerWidget {
           bottom: _LeadActionBar(lead: l, open: open),
           children: [
             back,
+            ...savedNote(ref, ['lead/$id', 'lead/$id/visits', 'lead/$id/activities']),
+            ...waitingCheckins(ref, place: CheckinPlace.lead, recordId: id),
             ..._content(context, ref, l, open: open, next: next),
           ],
         );
@@ -260,8 +265,13 @@ class _LeadActionBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final canVisit = ref.watch(sessionProvider).value?.can(Perm.visitsManage) ?? false;
+    // One check-in at a time: the one made without a network goes first.
+    final waiting = ref.watch(
+      checkinQueueProvider.select((q) => q.any((i) => i.place == CheckinPlace.lead && i.recordId == lead.id)),
+    );
     final (String, AppIconData, Widget)? main = switch (open) {
       final v? when canVisit => ('Check out', AppIcons.check, CheckOutScreen(visit: v)),
+      _ when waiting => null,
       _ when canVisit && lead.allows(LeadAction.checkin) => ('Check in', AppIcons.locate, CheckInScreen(lead: lead)),
       _ when canVisit && lead.allows(LeadAction.scheduleVisit) => (
         'Schedule visit',

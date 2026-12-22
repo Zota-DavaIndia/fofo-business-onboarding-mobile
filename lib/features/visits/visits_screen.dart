@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../../core/icons/app_icon.dart';
+import '../../core/storage/saved_data.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/form.dart';
@@ -13,6 +14,7 @@ import '../../core/widgets/widgets.dart';
 import '../leads/lead.dart';
 import 'visit.dart';
 import 'visit_forms.dart';
+import 'waiting_checkins.dart';
 
 class VisitsScreen extends ConsumerWidget {
   const VisitsScreen({super.key});
@@ -30,6 +32,8 @@ class VisitsScreen extends ConsumerWidget {
       },
       header: Text('Visits', style: context.text.title),
       children: [
+        if (visits.hasValue) ...savedNote(ref, ['visits/${tab.name}', 'visits/open']),
+        ...waitingCheckins(ref),
         for (final v in open) _OpenVisit(visit: v),
         Row(
           children: [

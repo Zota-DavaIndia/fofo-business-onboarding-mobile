@@ -12,6 +12,8 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/file_pick.dart';
 import '../../core/widgets/form.dart';
+import '../../core/widgets/form_draft.dart';
+import '../../core/widgets/lists_pending.dart';
 import '../../core/widgets/page.dart';
 import '../../core/widgets/signature_pad.dart';
 import '../../core/widgets/skeleton.dart';
@@ -229,7 +231,7 @@ class StoreBasicsScreen extends ConsumerStatefulWidget {
   ConsumerState<StoreBasicsScreen> createState() => _StoreBasicsState();
 }
 
-class _StoreBasicsState extends ConsumerState<StoreBasicsScreen> with FormSubmit {
+class _StoreBasicsState extends ConsumerState<StoreBasicsScreen> with FormSubmit, FormDraft {
   StoreDetails get _s => widget.onboarding.store;
   late final _name = TextEditingController(text: _s.name ?? '');
   late final _pan = TextEditingController(text: _s.pan ?? '');
@@ -245,6 +247,32 @@ class _StoreBasicsState extends ConsumerState<StoreBasicsScreen> with FormSubmit
   bool _locating = false;
   PickedFile? _storefront;
   final _err = <String, String>{};
+
+  @override
+  String get draftKey => 'store-${widget.onboarding.id}';
+
+  @override
+  Map<String, TextEditingController> get draftText => {
+    'name': _name,
+    'area': _area,
+    'address': _address,
+    'pincode': _pincode,
+    'city': _city,
+    'state': _state,
+  };
+
+  @override
+  Map<String, Object?> draftChoices() => {'format': _format, 'lat': _lat, 'lng': _lng};
+
+  @override
+  void restoreChoices(Map<String, dynamic> saved) {
+    _format = saved['format'] as String?;
+    _lat = (saved['lat'] as num?)?.toDouble();
+    _lng = (saved['lng'] as num?)?.toDouble();
+  }
+
+  @override
+  String get draftLeavesOut => 'PAN, GSTIN and photos';
 
   OnboardingStep? get _step => widget.onboarding.step(StepKey.storeBasics);
   bool _flagged(String field) => _step?.rejectedFields.contains(field) ?? false;
@@ -276,10 +304,17 @@ class _StoreBasicsState extends ConsumerState<StoreBasicsScreen> with FormSubmit
     if (p == null) showSaveError(context, "Couldn't get your location. Check that location is on.");
   }
 
+  FutureProvider<OnboardingMasters> get _lists => onboardingMastersProvider(widget.onboarding.model ?? 'FOFO');
+
+  List<(String, String)> get _formats => [
+    for (final f in ref.read(_lists).value?.storeFormats ?? const []) (f.value, f.label),
+  ];
+
   void _save() {
     _err.clear();
     if (_t(_name) == null) _err['store_name'] = 'Enter the store name.';
-    if (_format == null) _err['store_format'] = 'Pick the store format.';
+    final format = listed(_format, _formats);
+    if (format == null) _err['store_format'] = 'Pick the store format.';
     if (!_panRe.hasMatch(_pan.text.trim().toUpperCase())) _err['store_pan'] = 'PAN looks like ABCDE1234F.';
     final g = _gst.text.trim().toUpperCase();
     if (g.isNotEmpty && !_gstinRe.hasMatch(g)) _err['gstin'] = 'GSTIN is 15 characters.';
@@ -297,7 +332,7 @@ class _StoreBasicsState extends ConsumerState<StoreBasicsScreen> with FormSubmit
         '/onboardings/${o.id}/store-basics',
         body: {
           'store_name': _t(_name),
-          'store_format': _format,
+          'store_format': format,
           'store_pan': _pan.text.trim().toUpperCase(),
           if (g.isNotEmpty) 'gstin': g,
           'carpet_area_sqft': ?int.tryParse(_area.text.trim()),
@@ -316,14 +351,16 @@ class _StoreBasicsState extends ConsumerState<StoreBasicsScreen> with FormSubmit
   @override
   Widget build(BuildContext context) {
     final o = widget.onboarding;
-    final masters = ref.watch(onboardingMastersProvider(o.model ?? 'FOFO')).value;
+    final lists = ref.watch(_lists);
+    final formats = _formats;
     final dup = error?.code;
     return FormPage(
       title: 'Store details',
       submitLabel: 'Send to ops',
       submitting: submitting,
-      onSubmit: _save,
+      onSubmit: formats.isEmpty ? null : _save,
       children: [
+        ...draftOffer(),
         Text('${o.name} · ${o.number}', style: context.text.label),
         _Rejection(_step),
         if (dup == 'duplicate_pan' || dup == 'duplicate_location')
@@ -338,14 +375,17 @@ class _StoreBasicsState extends ConsumerState<StoreBasicsScreen> with FormSubmit
           textCapitalization: TextCapitalization.words,
           errorText: _e('store_name'),
         ),
-        ChoiceGroup<String>(
-          label: 'Format',
-          options: [for (final f in masters?.storeFormats ?? const []) (f.value, f.label)],
-          value: _format,
-          required: true,
-          errorText: _e('store_format'),
-          onChanged: (v) => setState(() => _format = v),
-        ),
+        if (formats.isEmpty)
+          ListsPending(lists, onRetry: () => ref.invalidate(_lists))
+        else
+          ChoiceGroup<String>(
+            label: 'Format',
+            options: formats,
+            value: listed(_format, formats),
+            required: true,
+            errorText: _e('store_format'),
+            onChanged: (v) => setState(() => _format = v),
+          ),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -461,7 +501,7 @@ class _DocInput {
   DateTime? expiry;
 }
 
-class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit {
+class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit, FormDraft {
   OwnerDetails get _o => widget.onboarding.owner;
   late final _name = TextEditingController(text: _o.name ?? widget.onboarding.name);
   late final _mobile = TextEditingController(text: _o.mobile ?? widget.onboarding.mobile ?? '');
@@ -474,6 +514,21 @@ class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit {
   final _docs = <String, _DocInput>{};
   final _err = <String, String>{};
   String _stage = '';
+
+  @override
+  String get draftKey => 'owner-${widget.onboarding.id}';
+
+  @override
+  Map<String, TextEditingController> get draftText => {
+    'name': _name,
+    'mobile': _mobile,
+    'email': _email,
+    'address': _address,
+    'pharmacist': _pharmacist,
+  };
+
+  @override
+  String get draftLeavesOut => 'PAN, Aadhaar, registration numbers and documents';
 
   OnboardingDoc? _existing(String type) => widget.onboarding.documents.where((d) => d.type == type).firstOrNull;
 
@@ -564,8 +619,9 @@ class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit {
       title: 'Owner, KYC and licences',
       submitLabel: submitting && _stage.isNotEmpty ? _stage : 'Send for review',
       submitting: submitting,
-      onSubmit: docs.hasValue ? () => _save(types) : null,
+      onSubmit: types.isEmpty ? null : () => _save(types),
       children: [
+        ...draftOffer(),
         Text('${o.name} · ${o.number}', style: context.text.label),
         _Rejection(o.step(StepKey.ownerDocuments)),
         const SectionLabel('Owner'),
@@ -648,11 +704,8 @@ class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit {
           ],
         ),
         const SectionLabel('Documents'),
-        if (docs.isLoading)
-          const SkeletonScope(
-            label: 'Loading document list',
-            child: SkeletonRows(count: 4, lead: BoneLead.tile),
-          )
+        if (types.isEmpty)
+          ListsPending(docs, onRetry: () => ref.invalidate(onboardingDocTypesProvider))
         else
           for (final t in types) ..._docFields(context, t),
       ],
@@ -899,7 +952,7 @@ class RecordPaymentScreen extends ConsumerStatefulWidget {
   ConsumerState<RecordPaymentScreen> createState() => _RecordPaymentState();
 }
 
-class _RecordPaymentState extends ConsumerState<RecordPaymentScreen> with FormSubmit {
+class _RecordPaymentState extends ConsumerState<RecordPaymentScreen> with FormSubmit, FormDraft {
   Payment? get _p => widget.payment;
   late final _utr = TextEditingController(text: _p?.utr ?? '');
   late final _amount = TextEditingController(
@@ -909,10 +962,31 @@ class _RecordPaymentState extends ConsumerState<RecordPaymentScreen> with FormSu
   final _account = TextEditingController();
   late final _bank = TextEditingController(text: _p?.payerBank ?? '');
   late DateTime? _date = _p?.date ?? DateTime.now();
-  late String? _mode = _p?.mode ?? 'NEFT';
+
+  /// Null until the user picks: the first of HO's modes then.
+  late String? _mode = _p?.mode;
   PickedFile? _proof;
-  final _clientId = newClientId();
+  String _clientId = newClientId();
   final _err = <String, String>{};
+
+  @override
+  String get draftKey => 'payment-${widget.onboarding.id}-${_p?.id ?? 'new'}';
+
+  @override
+  Map<String, TextEditingController> get draftText => {'utr': _utr, 'amount': _amount, 'payer': _payer, 'bank': _bank};
+
+  @override
+  Map<String, Object?> draftChoices() => {'client_id': _clientId, 'date': _date?.toIso8601String(), 'mode': _mode};
+
+  @override
+  void restoreChoices(Map<String, dynamic> saved) {
+    _clientId = saved['client_id'] as String? ?? _clientId;
+    _date = draftDate(saved['date']) ?? _date;
+    _mode = saved['mode'] as String?;
+  }
+
+  @override
+  String get draftLeavesOut => 'Account numbers and the payment advice';
 
   @override
   void dispose() {
@@ -922,13 +996,14 @@ class _RecordPaymentState extends ConsumerState<RecordPaymentScreen> with FormSu
     super.dispose();
   }
 
-  void _save() {
+  void _save(String? mode) {
     _err.clear();
     final utr = cleanUtr(_utr.text);
     if (!isUtr(utr)) _err['utr'] = 'The UTR is 10 to 22 letters or digits, from the bank advice.';
     final amount = double.tryParse(_amount.text.trim());
     if (amount == null || amount <= 0) _err['amount'] = 'Enter the amount transferred.';
     if (_date == null) _err['payment_date'] = 'Pick the transfer date.';
+    if (mode == null) _err['mode'] = 'Pick how it was paid.';
     if (_t(_payer) == null) _err['payer_name'] = 'Enter who paid.';
     if (_p == null && _proof == null) _err['proof'] = 'Add the payment advice or a screenshot.';
     setState(() {});
@@ -942,7 +1017,7 @@ class _RecordPaymentState extends ConsumerState<RecordPaymentScreen> with FormSu
         'utr': utr,
         'payment_date': isoDay(_date!),
         'amount': amount,
-        'mode': _mode,
+        'mode': mode,
         'payer_name': _t(_payer),
         'payer_account': ?_t(_account),
         'payer_bank': ?_t(_bank),
@@ -957,16 +1032,18 @@ class _RecordPaymentState extends ConsumerState<RecordPaymentScreen> with FormSu
 
   @override
   Widget build(BuildContext context) {
-    final modes =
-        ref.watch(onboardingMastersProvider(widget.onboarding.model ?? 'FOFO')).value?.paymentModes ??
-        const ['NEFT', 'RTGS', 'IMPS', 'UPI'];
+    final provider = onboardingMastersProvider(widget.onboarding.model ?? 'FOFO');
+    final lists = ref.watch(provider);
+    final modes = lists.value?.paymentModes ?? const [];
+    final mode = pickedOrFirst(_mode, modes);
     final code = error?.code;
     return FormPage(
       title: _p == null ? 'Record a payment' : 'Correct payment',
       submitLabel: _p == null ? 'Send to finance' : 'Save changes',
       submitting: submitting,
-      onSubmit: _save,
+      onSubmit: modes.isEmpty ? null : () => _save(mode),
       children: [
+        ...draftOffer(),
         Text(widget.onboarding.name, style: context.text.label),
         if (code == 'payment_locked' || code == 'step_under_review' || code == 'duplicate_utr')
           AppCard(
@@ -1013,14 +1090,17 @@ class _RecordPaymentState extends ConsumerState<RecordPaymentScreen> with FormSu
             ),
           ],
         ),
-        ChoiceGroup<String>(
-          label: 'Mode',
-          options: [for (final m in modes) (m, m)],
-          value: _mode,
-          required: true,
-          errorText: fieldError('mode'),
-          onChanged: (v) => setState(() => _mode = v),
-        ),
+        if (modes.isEmpty)
+          ListsPending(lists, onRetry: () => ref.invalidate(provider))
+        else
+          ChoiceGroup<String>(
+            label: 'Mode',
+            options: modes,
+            value: mode,
+            required: true,
+            errorText: _err['mode'] ?? fieldError('mode'),
+            onChanged: (v) => setState(() => _mode = v),
+          ),
         AppField(
           controller: _payer,
           label: 'Paid by',
@@ -1064,7 +1144,7 @@ class DrugLicenceScreen extends ConsumerStatefulWidget {
   ConsumerState<DrugLicenceScreen> createState() => _DrugLicenceState();
 }
 
-class _DrugLicenceState extends ConsumerState<DrugLicenceScreen> with FormSubmit {
+class _DrugLicenceState extends ConsumerState<DrugLicenceScreen> with FormSubmit, FormDraft {
   DrugLicence get _d => widget.onboarding.drugLicence;
   late final _number = TextEditingController(text: _d.number ?? '');
   late String? _form = _d.form;
@@ -1073,15 +1153,33 @@ class _DrugLicenceState extends ConsumerState<DrugLicenceScreen> with FormSubmit
   final _err = <String, String>{};
 
   @override
+  String get draftKey => 'licence-${widget.onboarding.id}';
+
+  @override
+  Map<String, TextEditingController> get draftText => const {};
+
+  @override
+  Map<String, Object?> draftChoices() => {'form': _form, 'valid_till': _validTill?.toIso8601String()};
+
+  @override
+  void restoreChoices(Map<String, dynamic> saved) {
+    _form = saved['form'] as String?;
+    _validTill = draftDate(saved['valid_till']);
+  }
+
+  @override
+  String get draftLeavesOut => 'The licence number and photo';
+
+  @override
   void dispose() {
     _number.dispose();
     super.dispose();
   }
 
-  void _save() {
+  void _save(String? form) {
     _err.clear();
     if (_t(_number) == null) _err['dl_number'] = 'Enter the licence number.';
-    if (_form == null) _err['dl_form'] = 'Pick the form.';
+    if (form == null) _err['dl_form'] = 'Pick the form.';
     if (_validTill == null) _err['dl_valid_till'] = 'Pick the expiry date.';
     if (_file == null) _err['file'] = 'Add the licence.';
     setState(() {});
@@ -1091,7 +1189,7 @@ class _DrugLicenceState extends ConsumerState<DrugLicenceScreen> with FormSubmit
       final id = await uploadFile(api, _file!, 'drug_licence');
       return api.post<dynamic>(
         '/onboardings/${o.id}/drug-licence',
-        body: {'dl_number': _t(_number), 'dl_form': _form, 'dl_valid_till': isoDay(_validTill!), 'upload_id': id},
+        body: {'dl_number': _t(_number), 'dl_form': form, 'dl_valid_till': isoDay(_validTill!), 'upload_id': id},
       );
     }, done: 'Drug licence sent to compliance');
   }
@@ -1099,15 +1197,17 @@ class _DrugLicenceState extends ConsumerState<DrugLicenceScreen> with FormSubmit
   @override
   Widget build(BuildContext context) {
     final o = widget.onboarding;
-    final forms =
-        ref.watch(onboardingMastersProvider(o.model ?? 'FOFO')).value?.dlForms ??
-        const ['Form 20', 'Form 21', 'Form 20/21'];
+    final provider = onboardingMastersProvider(o.model ?? 'FOFO');
+    final lists = ref.watch(provider);
+    final forms = lists.value?.dlForms ?? const [];
+    final form = listed(_form, forms);
     return FormPage(
       title: 'Drug licence',
       submitLabel: 'Send to compliance',
       submitting: submitting,
-      onSubmit: _save,
+      onSubmit: forms.isEmpty ? null : () => _save(form),
       children: [
+        ...draftOffer(),
         Text('${o.name} · ${o.number}', style: context.text.label),
         _Rejection(o.step(StepKey.drugLicence)),
         AppField(
@@ -1116,14 +1216,17 @@ class _DrugLicenceState extends ConsumerState<DrugLicenceScreen> with FormSubmit
           textCapitalization: TextCapitalization.characters,
           errorText: _err['dl_number'] ?? fieldError('dl_number'),
         ),
-        ChoiceGroup<String>(
-          label: 'Form',
-          options: [for (final f in forms) (f, f)],
-          value: _form,
-          required: true,
-          errorText: _err['dl_form'] ?? fieldError('dl_form'),
-          onChanged: (v) => setState(() => _form = v),
-        ),
+        if (forms.isEmpty)
+          ListsPending(lists, onRetry: () => ref.invalidate(provider))
+        else
+          ChoiceGroup<String>(
+            label: 'Form',
+            options: forms,
+            value: form,
+            required: true,
+            errorText: _err['dl_form'] ?? fieldError('dl_form'),
+            onChanged: (v) => setState(() => _form = v),
+          ),
         PickerField(
           label: 'Valid till',
           value: _validTill == null ? null : formatDay(_validTill!),

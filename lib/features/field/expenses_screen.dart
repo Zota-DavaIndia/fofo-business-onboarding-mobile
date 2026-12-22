@@ -13,6 +13,8 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/file_pick.dart';
 import '../../core/widgets/form.dart';
+import '../../core/widgets/form_draft.dart';
+import '../../core/widgets/lists_pending.dart';
 import '../../core/widgets/page.dart';
 import '../../core/widgets/skeleton.dart';
 import '../../core/widgets/submit.dart';
@@ -340,10 +342,11 @@ class ExpenseFormScreen extends ConsumerStatefulWidget {
   ConsumerState<ExpenseFormScreen> createState() => _ExpenseFormScreenState();
 }
 
-class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> with FormSubmit {
+class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> with FormSubmit, FormDraft {
   late DateTime _date = widget.expense?.date ?? DateTime.now();
-  late String? _station = widget.expense?.station ?? 'hq';
-  late String? _category = widget.expense?.category ?? 'travel';
+  // Null until the user picks: the first of HO's options then.
+  late String? _station = widget.expense?.station;
+  late String? _category = widget.expense?.category;
   late String? _mode = widget.expense?.travelMode;
   late final _km = TextEditingController(
     text: widget.expense?.distanceKm == null ? '' : formatDays(widget.expense!.distanceKm!),
@@ -368,10 +371,45 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> with Form
   /// Files already on the claim that stay; removing one drops it on save.
   late final List<ExpenseAttachment> _kept = [...?widget.expense?.attachments];
   final List<PickedFile> _added = [];
-  final _clientId = newClientId();
+  String _clientId = newClientId();
   final _err = <String, String>{};
 
-  static const _maxFiles = 3;
+  @override
+  String get draftKey => 'expense-${widget.expense?.id ?? 'new'}';
+
+  @override
+  Map<String, TextEditingController> get draftText => {
+    'km': _km,
+    'place': _place,
+    'rate': _rate,
+    'quantity': _qty,
+    'bill': _bill,
+    'note': _note,
+  };
+
+  @override
+  Map<String, Object?> draftChoices() => {
+    'client_id': _clientId,
+    'date': _date.toIso8601String(),
+    'station': _station,
+    'category': _category,
+    'mode': _mode,
+    'kept': [for (final a in _kept) a.id],
+    'files': [for (final f in _added) ?FormDraft.fileJson(f)],
+  };
+
+  @override
+  void restoreChoices(Map<String, dynamic> saved) {
+    _clientId = saved['client_id'] as String? ?? _clientId;
+    _date = draftDate(saved['date']) ?? _date;
+    _station = saved['station'] as String?;
+    _category = saved['category'] as String?;
+    _mode = saved['mode'] as String?;
+    if (saved['kept'] case final List<dynamic> ids) _kept.removeWhere((a) => !ids.contains(a.id));
+    _added
+      ..clear()
+      ..addAll([...?saved['files'] as List?].whereType<PickedFile>());
+  }
 
   @override
   void initState() {
@@ -405,21 +443,28 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> with Form
 
   Future<void> _addFile() async {
     final f = await pickFile(context);
-    if (f != null && mounted) setState(() => _added.add(f));
+    if (f == null || !mounted) return;
+    final kept = await keepForDraft(f);
+    if (mounted) setState(() => _added.add(kept));
   }
 
   void _save(FieldOptions opts) {
     final rate = double.tryParse(_rate.text.trim());
     final qty = double.tryParse(_qty.text.trim());
     final total = _total;
+    final station = pickedOrFirst(_station, opts.stations);
+    final category = pickedOrFirst(_category, opts.categories);
+    final mode = listed(_mode, opts.travelModes);
     setState(() {
       _err.clear();
+      if (station == null) _err['station'] = 'Choose the station.';
+      if (category == null) _err['category'] = 'Choose the type.';
       if (_place.text.trim().isEmpty) _err['reporting_place'] = 'Say where you reported from.';
       if (rate == null || rate <= 0) _err['rate'] = 'Enter the rate.';
       if (qty == null || qty <= 0) _err['quantity'] = 'Enter the quantity.';
-      if (_category == 'travel' && _mode == null) _err['travel_mode'] = 'Choose how you travelled.';
-      if (total != null && total > opts.receiptOver && _fileCount == 0) {
-        _err['attachments'] = 'Attach a bill or receipt for claims above ${formatRupees(opts.receiptOver)}.';
+      if (category == 'travel' && mode == null) _err['travel_mode'] = 'Choose how you travelled.';
+      if (opts.receiptOver case final over? when total != null && total > over && _fileCount == 0) {
+        _err['attachments'] = 'Attach a bill or receipt for claims above ${formatRupees(over)}.';
       }
     });
     if (_err.isNotEmpty) return;
@@ -427,11 +472,11 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> with Form
     final fields = <String, Object?>{
       if (widget.expense == null) 'client_uuid': _clientId,
       'date': isoDay(_date),
-      'station': _station,
-      'category': _category,
+      'station': station,
+      'category': category,
       'reporting_place': text(_place),
-      if (_category == 'travel') 'travel_mode': _mode,
-      if (_category == 'travel' && _km.text.trim().isNotEmpty) 'distance_km': _km.text.trim(),
+      if (category == 'travel') 'travel_mode': mode,
+      if (category == 'travel' && _km.text.trim().isNotEmpty) 'distance_km': _km.text.trim(),
       'rate': rate,
       'quantity': qty,
       'bill_reference': text(_bill),
@@ -459,7 +504,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> with Form
 
   @override
   Widget build(BuildContext context) {
-    final opts = (ref.watch(appConfigProvider).value ?? const AppConfig()).field;
+    final config = ref.watch(appConfigProvider);
+    final opts = config.value?.field ?? const FieldOptions();
+    final category = pickedOrFirst(_category, opts.categories);
     final now = DateTime.now();
     final c = context.colors;
     final total = _total;
@@ -467,8 +514,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> with Form
       title: widget.expense == null ? 'Add expense' : 'Edit expense',
       submitLabel: 'Save claim',
       submitting: submitting,
-      onSubmit: () => _save(opts),
+      onSubmit: opts.canClaim ? () => _save(opts) : null,
       children: [
+        ...draftOffer(),
         if (widget.expense?.claimNo case final no?) Text(no, style: context.text.label),
         PickerField(
           label: 'Date',
@@ -481,20 +529,24 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> with Form
           },
           errorText: fieldError('date'),
         ),
-        ChoiceGroup<String>(
-          label: 'Station',
-          options: opts.stations,
-          value: _station,
-          onChanged: (v) => setState(() => _station = v ?? _station),
-          errorText: fieldError('station'),
-        ),
-        ChoiceGroup<String>(
-          label: 'Type',
-          options: opts.categories,
-          value: _category,
-          onChanged: (v) => setState(() => _category = v ?? _category),
-          errorText: fieldError('category'),
-        ),
+        if (!opts.canClaim)
+          ListsPending(config, onRetry: () => ref.invalidate(appConfigProvider))
+        else ...[
+          ChoiceGroup<String>(
+            label: 'Station',
+            options: opts.stations,
+            value: pickedOrFirst(_station, opts.stations),
+            onChanged: (v) => setState(() => _station = v ?? _station),
+            errorText: _e('station'),
+          ),
+          ChoiceGroup<String>(
+            label: 'Type',
+            options: opts.categories,
+            value: category,
+            onChanged: (v) => setState(() => _category = v ?? _category),
+            errorText: _e('category'),
+          ),
+        ],
         AppField(
           controller: _place,
           label: 'Reporting place',
@@ -503,11 +555,11 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> with Form
           textCapitalization: TextCapitalization.words,
           errorText: _e('reporting_place'),
         ),
-        if (_category == 'travel') ...[
+        if (category == 'travel') ...[
           ChoiceGroup<String>(
             label: 'Travelled by',
             options: opts.travelModes,
-            value: _mode,
+            value: listed(_mode, opts.travelModes),
             onChanged: (v) => setState(() => _mode = v),
             errorText: _e('travel_mode'),
           ),
@@ -564,7 +616,11 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> with Form
           errorText: fieldError('description'),
         ),
         SectionLabel(
-          'Attachments · up to $_maxFiles${opts.receiptOver > 0 ? ' · needed above ${formatRupees(opts.receiptOver)}' : ''}',
+          [
+            'Attachments',
+            'up to ${opts.maxFiles}',
+            if (opts.receiptOver case final over? when over > 0) 'needed above ${formatRupees(over)}',
+          ].join(' · '),
         ),
         Wrap(
           spacing: Space.sm,
@@ -574,7 +630,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> with Form
               _FileTile(name: a.name, pdf: a.isPdf, onRemove: () => setState(() => _kept.remove(a))),
             for (final f in _added)
               _FileTile(name: f.name, pdf: f.isPdf, path: f.path, onRemove: () => setState(() => _added.remove(f))),
-            if (_fileCount < _maxFiles)
+            if (_fileCount < opts.maxFiles)
               Semantics(
                 button: true,
                 label: 'Add an attachment',

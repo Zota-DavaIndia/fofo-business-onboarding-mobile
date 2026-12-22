@@ -8,6 +8,8 @@ import '../../core/auth/session.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/form.dart';
+import '../../core/widgets/form_draft.dart';
+import '../../core/widgets/lists_pending.dart';
 import '../../core/widgets/submit.dart';
 import '../../core/widgets/widgets.dart';
 import 'lead.dart';
@@ -24,7 +26,7 @@ class LeadFormScreen extends ConsumerStatefulWidget {
   ConsumerState<LeadFormScreen> createState() => _LeadFormScreenState();
 }
 
-class _LeadFormScreenState extends ConsumerState<LeadFormScreen> with FormSubmit {
+class _LeadFormScreenState extends ConsumerState<LeadFormScreen> with FormSubmit, FormDraft {
   Lead? get _l => widget.lead;
   bool get _adding => _l == null;
 
@@ -73,6 +75,60 @@ class _LeadFormScreenState extends ConsumerState<LeadFormScreen> with FormSubmit
   ];
 
   @override
+  String get draftKey => 'lead-${_l?.id ?? 'new'}';
+
+  @override
+  Map<String, TextEditingController> get draftText => {
+    'name': _name,
+    if (_adding) 'mobile': _mobile,
+    'email': _email,
+    'pincode': _pincode,
+    'city': _city,
+    'state': _state,
+    'address': _address,
+    'area': _area,
+    'timeline': _timeline,
+    'notes': _notes,
+    'campaign': _campaign,
+    'ad_set': _adSet,
+    'utm_source': _utmSource,
+    'utm_medium': _utmMedium,
+    'utm_campaign': _utmCampaign,
+  };
+
+  @override
+  Map<String, Object?> draftChoices() => {
+    'source': _source,
+    'model': _model,
+    'shop': _shop,
+    'investment': _investment,
+    'consent': _consent,
+    'enquiry_at': _enquiryAt?.toIso8601String(),
+  };
+
+  @override
+  void restoreChoices(Map<String, dynamic> saved) {
+    _source = saved['source'] as String?;
+    _model = saved['model'] as String?;
+    _shop = saved['shop'] as String?;
+    _investment = saved['investment'] as String?;
+    _consent = saved['consent'] == true;
+    _enquiryAt = draftDate(saved['enquiry_at']);
+    _showCampaign = _showCampaign || _campaign.text.isNotEmpty || _utmSource.text.isNotEmpty;
+  }
+
+  /// Where a lead can come from. Field users (who see only their own leads) add the people they meet:
+  /// walk-ins and referrals.
+  List<(String, String)> _sourcesFrom(List<Choice>? all) {
+    final user = ref.read(sessionProvider).value;
+    final fieldOnly = !(user?.can(Perm.leadsViewAll) ?? false) && (user?.can(Perm.visitsManage) ?? false);
+    return [
+      for (final s in all ?? const <Choice>[])
+        if (!fieldOnly || s.value == 'walk_in' || s.value == 'referral') (s.value, s.label),
+    ];
+  }
+
+  @override
   void dispose() {
     for (final c in _controllers) {
       c.dispose();
@@ -106,7 +162,9 @@ class _LeadFormScreenState extends ConsumerState<LeadFormScreen> with FormSubmit
     if (_adding && !RegExp(r'^[6-9]\d{9}$').hasMatch(_mobile.text.trim())) {
       _local['mobile'] = 'Enter a 10-digit mobile number.';
     }
-    if (_adding && _source == null) _local['source'] = 'Pick where the lead came from.';
+    if (_adding && listed(_source, _sourcesFrom(ref.read(sourcesProvider).value)) == null) {
+      _local['source'] = 'Pick where the lead came from.';
+    }
     final pin = _pincode.text.trim();
     if (pin.isNotEmpty && !RegExp(r'^\d{6}$').hasMatch(pin)) _local['pincode'] = 'Pincode is 6 digits.';
     final email = _email.text.trim();
@@ -194,20 +252,16 @@ class _LeadFormScreenState extends ConsumerState<LeadFormScreen> with FormSubmit
 
   @override
   Widget build(BuildContext context) {
-    // Field users (who see only their own leads) add the people they meet: walk-ins and referrals.
-    final user = ref.watch(sessionProvider).value;
-    final fieldOnly = !(user?.can(Perm.leadsViewAll) ?? false) && (user?.can(Perm.visitsManage) ?? false);
-    final sources = [
-      for (final s in ref.watch(sourcesProvider).value ?? const <Choice>[])
-        if (!fieldOnly || s.value == 'walk_in' || s.value == 'referral') s,
-    ];
+    final lists = ref.watch(sourcesProvider);
+    final sources = _sourcesFrom(lists.value);
     final duplicate = error?.code == 'duplicate_lead';
     return FormPage(
       title: _adding ? 'Add a lead' : 'Edit lead',
       submitLabel: _adding ? 'Add lead' : 'Save changes',
       submitting: submitting,
-      onSubmit: _save,
+      onSubmit: _adding && sources.isEmpty ? null : _save,
       children: [
+        ...draftOffer(),
         if (duplicate)
           AppCard(
             color: context.colors.tintOf(context.colors.danger),
@@ -239,11 +293,13 @@ class _LeadFormScreenState extends ConsumerState<LeadFormScreen> with FormSubmit
           keyboardType: TextInputType.emailAddress,
           errorText: _err('email'),
         ),
-        if (_adding)
+        if (_adding && sources.isEmpty)
+          ListsPending(lists, onRetry: () => ref.invalidate(sourcesProvider))
+        else if (_adding)
           ChoiceGroup<String>(
             label: 'Source',
-            options: [for (final s in sources) (s.value, s.label)],
-            value: _source,
+            options: sources,
+            value: listed(_source, sources),
             required: true,
             errorText: _err('source'),
             onChanged: (v) => setState(() => _source = v),
