@@ -80,7 +80,7 @@ class _PartnerStoreState extends ConsumerState<PartnerStoreScreen> with FormSubm
   late final _pincode = TextEditingController(text: _s.pincode ?? '');
   late final _city = TextEditingController(text: _s.city ?? '');
   late final _state = TextEditingController(text: _s.state ?? '');
-  late String? _format = _s.format;
+  late String? _format = _s.format?.toLowerCase();
   late double? _lat = _s.latitude;
   late double? _lng = _s.longitude;
   PickedFile? _photo;
@@ -158,11 +158,12 @@ class _PartnerStoreState extends ConsumerState<PartnerStoreScreen> with FormSubm
 
   @override
   Widget build(BuildContext context) {
+    final masters = ref.watch(partnerMastersProvider);
     return FormPage(
       title: 'Store details',
       submitLabel: 'Send',
       submitting: submitting,
-      onSubmit: _save,
+      onSubmit: masters.hasValue ? _save : null,
       children: [
         _FixCard(widget.me),
         AppField(
@@ -171,13 +172,16 @@ class _PartnerStoreState extends ConsumerState<PartnerStoreScreen> with FormSubm
           textCapitalization: TextCapitalization.words,
           errorText: _e('store_name'),
         ),
-        ChoiceGroup<String>(
-          label: 'Format',
-          options: const [('Standard', 'Standard'), ('Mini', 'Mini'), ('Mega', 'Mega')],
-          value: _format,
-          onChanged: (v) => setState(() => _format = v),
-          errorText: _e('store_format'),
-        ),
+        if (masters.value case final m?)
+          ChoiceGroup<String>(
+            label: 'Format',
+            options: [for (final f in m.storeFormats) (f.value, f.label)],
+            value: _format,
+            onChanged: (v) => setState(() => _format = v),
+            errorText: _e('store_format'),
+          )
+        else
+          _ListsPending(masters),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -258,6 +262,30 @@ class _PartnerStoreState extends ConsumerState<PartnerStoreScreen> with FormSubm
   }
 }
 
+/// Stands in for the part of a form that needs HO's lists: loading, or a way to try again.
+class _ListsPending extends ConsumerWidget {
+  const _ListsPending(this.masters);
+
+  final AsyncValue<OnboardingMasters> masters;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => masters.hasError
+      ? MessageBlock(
+          icon: AppIcons.alert,
+          title: "Couldn't load this part of the form",
+          body: 'Check your connection and try again.',
+          action: AppButton(
+            label: 'Try again',
+            kind: ButtonKind.secondary,
+            onPressed: () => ref.invalidate(partnerMastersProvider),
+          ),
+        )
+      : const SkeletonScope(
+          label: 'Loading the form',
+          child: SkeletonRows(count: 2, lead: BoneLead.tile),
+        );
+}
+
 class PartnerDocsScreen extends ConsumerStatefulWidget {
   const PartnerDocsScreen({super.key, required this.me});
 
@@ -277,15 +305,12 @@ class _PartnerDocsState extends ConsumerState<PartnerDocsScreen> with FormSubmit
   final _aadhaar = TextEditingController();
   late final _pharmacist = TextEditingController(text: _o.pharmacistName ?? '');
   late final _pharmacistReg = TextEditingController(text: _o.pharmacistRegNo ?? '');
-  final _storeLicNo = TextEditingController();
-  final _drugLicNo = TextEditingController();
-  DateTime? _storeLicExpiry;
-  DateTime? _drugLicExpiry;
-  final _files = <String, PickedFile>{};
+  final _docs = <String, _DocDraft>{};
   final _err = <String, String>{};
 
-  bool _onFile(String type) =>
-      widget.me.documents.any((d) => (d.type == type || '${d.type}_file' == type) && !d.rejected);
+  _DocDraft _doc(String type) => _docs.putIfAbsent(type, _DocDraft.new);
+  OnboardingDoc? _existing(String type) => widget.me.documents.where((d) => d.type == type).lastOrNull;
+  bool _has(String type) => _doc(type).file != null || !(_existing(type)?.rejected ?? true);
 
   @override
   void dispose() {
@@ -298,35 +323,35 @@ class _PartnerDocsState extends ConsumerState<PartnerDocsScreen> with FormSubmit
       _aadhaar,
       _pharmacist,
       _pharmacistReg,
-      _storeLicNo,
-      _drugLicNo,
+      for (final d in _docs.values) d.number,
     ]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  void _save() {
+  void _save(List<DocType> types) {
     _err.clear();
     if (_t(_name) == null) _err['owner_name'] = 'Enter your name.';
     if (!_panRe.hasMatch(_pan.text.trim().toUpperCase())) _err['owner_pan'] = 'PAN looks like ABCDE1234F.';
     final aadhaar = _aadhaar.text.replaceAll(' ', '');
     if (aadhaar.isNotEmpty && !RegExp(r'^\d{12}$').hasMatch(aadhaar)) _err['aadhaar'] = 'Aadhaar is 12 digits.';
-    for (final t in partnerDocTypes) {
-      final has = _files.containsKey(t.type) || _onFile(t.type);
-      if (t.required && !has) _err[t.type] = 'Add this.';
-      if (t.alternative != null && !has && !(_files.containsKey(t.alternative) || _onFile(t.alternative!))) {
-        _err[t.type] = 'Add the licence, or the fee receipt below.';
+    for (final t in types) {
+      final d = _doc(t.type);
+      if (t.required && !_has(t.type)) _err[t.field] = 'Add this.';
+      if (t.alternative case final alt? when !_has(t.type) && !_has(alt)) {
+        _err[t.field] = 'Add this, or the ${_label(types, alt)} below.';
       }
-    }
-    if (_files.containsKey('store_licence') && (_t(_storeLicNo) == null || _storeLicExpiry == null)) {
-      _err['store_licence_number'] = 'Enter the number and expiry date.';
-    }
-    if (_files.containsKey('drug_licence') && (_t(_drugLicNo) == null || _drugLicExpiry == null)) {
-      _err['drug_licence_number'] = 'Enter the number and expiry date.';
+      if (d.file == null) continue;
+      if (t.needsNumber && _t(d.number) == null) _err['${t.type}_number'] = 'Enter the number.';
+      if (t.needsExpiry && d.expiry == null) _err['${t.type}_expiry_date'] = 'Pick the expiry date.';
     }
     setState(() {});
     if (_err.isNotEmpty) return;
+    final sending = [
+      for (final t in types)
+        if (_doc(t.type).file != null) (t, _doc(t.type)),
+    ];
     submit(
       (api) => api.multipart<dynamic>(
         '/partner/owner-documents',
@@ -339,36 +364,79 @@ class _PartnerDocsState extends ConsumerState<PartnerDocsScreen> with FormSubmit
           if (aadhaar.isNotEmpty) 'aadhaar': aadhaar,
           'pharmacist_name': _t(_pharmacist),
           'pharmacist_reg_no': _t(_pharmacistReg),
-          'store_licence_number': _t(_storeLicNo),
-          if (_storeLicExpiry != null) 'store_licence_expiry_date': isoDay(_storeLicExpiry!),
-          'drug_licence_number': _t(_drugLicNo),
-          if (_drugLicExpiry != null) 'drug_licence_expiry_date': isoDay(_drugLicExpiry!),
+          for (final (t, d) in sending) ...{
+            if (t.needsNumber) '${t.type}_number': _t(d.number),
+            if (t.needsExpiry) '${t.type}_expiry_date': isoDay(d.expiry!),
+          },
         },
-        files: {for (final e in _files.entries) e.key: e.value.path},
+        files: {for (final (t, d) in sending) t.field: d.file!.path},
       ),
       done: 'Documents sent',
     );
   }
 
-  Widget _expiry(String label, DateTime? value, ValueChanged<DateTime> onPick) => PickerField(
-    label: label,
-    value: value == null ? null : formatDay(value),
-    hint: 'Pick date',
-    icon: AppIcons.calendar,
-    onTap: () async {
-      final now = DateTime.now();
-      final d = await pickDate(context, initial: value ?? now.add(const Duration(days: 365)), first: now);
-      if (d != null) onPick(d);
-    },
-  );
+  static String _label(List<DocType> types, String type) =>
+      types.where((t) => t.type == type).firstOrNull?.label ?? 'alternative';
+
+  List<Widget> _docFields(DocType t, List<DocType> types) {
+    final d = _doc(t.type);
+    final sent = _existing(t.type);
+    final optional = !t.required && t.alternative == null && t.alternativeFor == null;
+    return [
+      FileSlot(
+        label: [
+          t.label,
+          if (optional) '(optional)',
+          if (t.alternativeFor case final other?) '(instead of the ${_label(types, other)})',
+        ].join(' '),
+        file: d.file,
+        locked: sent?.approved ?? false,
+        existingLabel: sent == null || sent.rejected ? null : 'On file · add a new one to replace',
+        allowPdf: t.type != 'owner_photo',
+        onPick: (f) => setState(() => d.file = f),
+        errorText:
+            _err[t.field] ??
+            fieldError(t.field) ??
+            ((sent?.rejected ?? false) && d.file == null
+                ? [?sent?.remarks, 'Add a new copy.'].join('. ').replaceAll('..', '.')
+                : null),
+      ),
+      if (d.file != null && t.needsNumber)
+        AppField(
+          controller: d.number,
+          label: '${t.label}: number',
+          textCapitalization: TextCapitalization.characters,
+          errorText: _err['${t.type}_number'] ?? fieldError('${t.type}_number'),
+        ),
+      if (d.file != null && t.needsExpiry)
+        PickerField(
+          label: '${t.label}: valid till',
+          value: d.expiry == null ? null : formatDay(d.expiry!),
+          hint: 'Pick date',
+          icon: AppIcons.calendar,
+          errorText: _err['${t.type}_expiry_date'] ?? fieldError('${t.type}_expiry_date'),
+          onTap: () async {
+            final tomorrow = DateTime.now().add(const Duration(days: 1));
+            final v = await pickDate(
+              context,
+              initial: d.expiry ?? tomorrow.add(const Duration(days: 365)),
+              first: tomorrow,
+            );
+            if (v != null) setState(() => d.expiry = v);
+          },
+        ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
+    final masters = ref.watch(partnerMastersProvider);
+    final types = masters.value?.documentTypes ?? const <DocType>[];
     return FormPage(
       title: 'Owner documents',
       submitLabel: 'Send',
       submitting: submitting,
-      onSubmit: _save,
+      onSubmit: masters.hasValue ? () => _save(types) : null,
       children: [
         _FixCard(widget.me),
         const SectionLabel('About you'),
@@ -442,27 +510,20 @@ class _PartnerDocsState extends ConsumerState<PartnerDocsScreen> with FormSubmit
           ],
         ),
         const SectionLabel('Documents'),
-        for (final t in partnerDocTypes) ...[
-          FileSlot(
-            label: [t.label, if (t.alternativeFor != null) '(if the licence is still pending)'].join(' '),
-            file: _files[t.type],
-            existingLabel: _onFile(t.type) ? 'On file · add a new one to replace' : null,
-            allowPdf: t.type != 'owner_photo',
-            onPick: (f) => setState(() => _files[t.type] = f),
-            errorText: _err[t.type] ?? fieldError(t.type),
-          ),
-          if (t.type == 'store_licence' && _files.containsKey('store_licence')) ...[
-            AppField(controller: _storeLicNo, label: 'Store licence number', errorText: _err['store_licence_number']),
-            _expiry('Store licence valid till', _storeLicExpiry, (d) => setState(() => _storeLicExpiry = d)),
-          ],
-          if (t.type == 'drug_licence' && _files.containsKey('drug_licence')) ...[
-            AppField(controller: _drugLicNo, label: 'Drug licence number', errorText: _err['drug_licence_number']),
-            _expiry('Drug licence valid till', _drugLicExpiry, (d) => setState(() => _drugLicExpiry = d)),
-          ],
-        ],
+        if (masters.hasValue)
+          for (final t in types) ..._docFields(t, types)
+        else
+          _ListsPending(masters),
       ],
     );
   }
+}
+
+/// What the customer picked for one document, before it is sent.
+class _DocDraft {
+  PickedFile? file;
+  final number = TextEditingController();
+  DateTime? expiry;
 }
 
 /// Bank details, what's left to pay, past transfers and a form to report one.

@@ -176,7 +176,8 @@ class OnboardingDoc {
   final DateTime? expiryDate;
   final String? fileUrl;
 
-  bool get approved => status == 'approved';
+  /// Staff routes say `approved`, the customer's say `verified`.
+  bool get approved => status == 'approved' || status == 'verified';
   bool get rejected => status == 'rejected';
 
   factory OnboardingDoc.fromJson(Map<String, dynamic> j) => OnboardingDoc(
@@ -486,7 +487,7 @@ class PartnerVerification {
   };
 }
 
-/// A document type from `/masters/onboarding`.
+/// A document type from `/masters/onboarding`, or `/partner/masters` for a customer.
 class DocType {
   const DocType({
     required this.type,
@@ -497,7 +498,8 @@ class DocType {
     this.alternativeFor,
     this.alternative,
     this.maxMb = 10,
-  });
+    String? field,
+  }) : field = field ?? type;
 
   final String type;
   final String label;
@@ -508,6 +510,9 @@ class DocType {
   final String? alternative;
   final int maxMb;
 
+  /// The form field a customer's file goes in.
+  final String field;
+
   factory DocType.fromJson(Map<String, dynamic> j) => DocType(
     type: '${j['type']}',
     label: '${j['label'] ?? j['type']}',
@@ -517,6 +522,7 @@ class DocType {
     alternativeFor: str(j['alternative_for']),
     alternative: str(j['alternative']),
     maxMb: (j['max_mb'] as num?)?.toInt() ?? 10,
+    field: str(j['field']),
   );
 }
 
@@ -602,6 +608,17 @@ final onboardingMastersProvider = FutureProvider.family<OnboardingMasters, Strin
       .watch(apiClientProvider)
       .get<Map<String, dynamic>>('/masters/onboarding', query: {'model': model});
   return OnboardingMasters.fromJson(res.data);
+});
+
+/// The documents one onboarding is asked for: a type HO made required after its documents were sent is optional there.
+final onboardingDocTypesProvider = FutureProvider.autoDispose.family<List<DocType>, ({int id, String model})>((
+  ref,
+  o,
+) async {
+  final res = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('/masters/onboarding', query: {'model': o.model, 'onboarding_id': o.id});
+  return OnboardingMasters.fromJson(res.data).documentTypes;
 });
 
 /// After a change to an onboarding: reload it, its lists and Home.

@@ -12,6 +12,7 @@ abstract final class AppIcons {
   static const board = AppIconData(_board);
   static const calendar = AppIconData(_calendar);
   static const camera = AppIconData(_camera);
+  static const chart = AppIconData(_chart);
   static const chat = AppIconData(_chat);
   static const check = AppIconData(_check);
   static const clock = AppIconData(_clock);
@@ -22,11 +23,13 @@ abstract final class AppIcons {
   static const eye = AppIconData(_eye);
   static const filter = AppIconData(_filter);
   static const followUp = AppIconData(_followUp);
+  static const grid = AppIconData(_grid);
   static const home = AppIconData(_home);
   static const id = AppIconData(_id);
   static const leads = AppIconData(_leads);
   static const leave = AppIconData(_leave);
   static const left = AppIconData(_left);
+  static const listView = AppIconData(_listView);
   static const locate = AppIconData(_locate);
   static const lock = AppIconData(_lock);
   static const logout = AppIconData(_logout);
@@ -58,6 +61,7 @@ abstract final class AppIcons {
     'board': board,
     'calendar': calendar,
     'camera': camera,
+    'chart': chart,
     'chat': chat,
     'check': check,
     'clock': clock,
@@ -68,11 +72,13 @@ abstract final class AppIcons {
     'eye': eye,
     'filter': filter,
     'followUp': followUp,
+    'grid': grid,
     'home': home,
     'id': id,
     'leads': leads,
     'leave': leave,
     'left': left,
+    'listView': listView,
     'locate': locate,
     'lock': lock,
     'logout': logout,
@@ -163,6 +169,14 @@ void _camera(Path p) {
   p.lineTo(4, 19);
   p.close();
   p.addOval(Rect.fromCircle(center: Offset(12, 13.2), radius: 3.3));
+}
+
+void _chart(Path p) {
+  p.moveTo(4, 20);
+  p.lineTo(20, 20);
+  p.addRRect(RRect.fromRectAndRadius(Rect.fromLTWH(5.5, 11, 3, 6), const Radius.circular(1)));
+  p.addRRect(RRect.fromRectAndRadius(Rect.fromLTWH(10.5, 6, 3, 11), const Radius.circular(1)));
+  p.addRRect(RRect.fromRectAndRadius(Rect.fromLTWH(15.5, 13, 3, 4), const Radius.circular(1)));
 }
 
 void _chat(Path p) {
@@ -258,6 +272,13 @@ void _followUp(Path p) {
   p.lineTo(18.2, 17.4);
 }
 
+void _grid(Path p) {
+  p.addRRect(RRect.fromRectAndRadius(Rect.fromLTWH(4, 4, 6.5, 6.5), const Radius.circular(1.5)));
+  p.addRRect(RRect.fromRectAndRadius(Rect.fromLTWH(13.5, 4, 6.5, 6.5), const Radius.circular(1.5)));
+  p.addRRect(RRect.fromRectAndRadius(Rect.fromLTWH(4, 13.5, 6.5, 6.5), const Radius.circular(1.5)));
+  p.addRRect(RRect.fromRectAndRadius(Rect.fromLTWH(13.5, 13.5, 6.5, 6.5), const Radius.circular(1.5)));
+}
+
 void _home(Path p) {
   p.moveTo(4, 10.5);
   p.lineTo(12, 4);
@@ -311,6 +332,21 @@ void _left(Path p) {
   p.moveTo(14, 6);
   p.lineTo(8, 12);
   p.lineTo(14, 18);
+}
+
+void _listView(Path p) {
+  p.moveTo(9, 6);
+  p.lineTo(20, 6);
+  p.moveTo(9, 12);
+  p.lineTo(20, 12);
+  p.moveTo(9, 18);
+  p.lineTo(20, 18);
+  p.moveTo(4.5, 6);
+  p.lineTo(4.51, 6);
+  p.moveTo(4.5, 12);
+  p.lineTo(4.51, 12);
+  p.moveTo(4.5, 18);
+  p.lineTo(4.51, 18);
 }
 
 void _locate(Path p) {

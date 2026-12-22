@@ -149,9 +149,14 @@ class Expense {
     this.travelModeLabel,
     this.distanceKm,
     this.description,
-    this.receiptUrl,
     this.approvedAmount,
     this.reviewNote,
+    this.claimNo,
+    this.reportingPlace,
+    this.rate,
+    this.quantity,
+    this.billReference,
+    this.attachments = const [],
   });
 
   final int id;
@@ -166,9 +171,16 @@ class Expense {
   final String? travelModeLabel;
   final double? distanceKm;
   final String? description;
-  final String? receiptUrl;
   final double? approvedAmount;
   final String? reviewNote;
+  final String? claimNo;
+  final String? reportingPlace;
+  final double? rate;
+  final double? quantity;
+  final String? billReference;
+
+  /// Bills, tickets or photos, up to three.
+  final List<ExpenseAttachment> attachments;
 
   bool get canEdit => status == ExpenseStatus.draft;
 
@@ -185,13 +197,37 @@ class Expense {
     travelModeLabel: str(j['travel_mode_label']),
     distanceKm: j['distance_km'] == null ? null : _num(j['distance_km']),
     description: str(j['description']),
-    receiptUrl: str(j['receipt_url']),
     approvedAmount: j['approved_amount'] == null ? null : _num(j['approved_amount']),
     reviewNote: str(j['review_note']),
+    claimNo: str(j['claim_no']),
+    reportingPlace: str(j['reporting_place']),
+    rate: j['rate'] == null ? null : _num(j['rate']),
+    quantity: j['quantity'] == null ? null : _num(j['quantity']),
+    billReference: str(j['bill_reference']),
+    attachments: [
+      for (final a in (j['attachments'] as List? ?? const []))
+        if (a is Map<String, dynamic>) ExpenseAttachment.fromJson(a),
+    ],
   );
 }
 
-typedef ExpenseMonth = ({List<Expense> items, Map<ExpenseStatus, double> totals});
+class ExpenseAttachment {
+  const ExpenseAttachment({required this.id, required this.name, this.url});
+
+  final int id;
+  final String name;
+  final String? url;
+
+  bool get isPdf => name.toLowerCase().endsWith('.pdf');
+
+  factory ExpenseAttachment.fromJson(Map<String, dynamic> j) =>
+      ExpenseAttachment(id: (j['id'] as num).toInt(), name: str(j['name']) ?? 'Attachment', url: str(j['url']));
+}
+
+/// One day's claims: everything claimed (rejected left out) and what was approved.
+typedef ExpenseDay = ({double claimed, double approved});
+
+typedef ExpenseMonth = ({List<Expense> items, Map<ExpenseStatus, double> totals, Map<String, ExpenseDay> days});
 
 /// The month shown on the Expenses screen, as `YYYY-MM`.
 final expenseMonthProvider = NotifierProvider<ExpenseMonthNotifier, DateTime>(ExpenseMonthNotifier.new);
@@ -218,6 +254,10 @@ final expensesProvider = FutureProvider.autoDispose.family<ExpenseMonth, String>
         if (e is Map<String, dynamic>) Expense.fromJson(e),
     ],
     totals: {for (final s in ExpenseStatus.values) s: _num(t[s.name])},
+    days: {
+      for (final d in (res.meta?['days'] as List? ?? const []))
+        if (d is Map) '${d['date']}': (claimed: _num(d['claimed']), approved: _num(d['approved'])),
+    },
   );
 });
 

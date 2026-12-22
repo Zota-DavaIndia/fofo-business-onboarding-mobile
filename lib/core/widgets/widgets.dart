@@ -644,3 +644,52 @@ class _RingPainter extends CustomPainter {
   @override
   bool shouldRepaint(_RingPainter old) => old.value != value || old.color != color || old.track != track;
 }
+
+/// A compact icon switch, such as list or tiles. [items] are (icon, label); the label is read out by screen readers.
+class SegmentedIcons extends StatelessWidget {
+  const SegmentedIcons({super.key, required this.items, required this.selected, required this.onSelect});
+
+  final List<(AppIconData, String)> items;
+  final int selected;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: context.fieldFill, borderRadius: BorderRadius.circular(Radii.tile)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < items.length; i++)
+            Semantics(
+              button: true,
+              selected: i == selected,
+              label: items[i].$2,
+              excludeSemantics: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onSelect(i),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 150),
+                  width: 36,
+                  height: 30,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: i == selected ? c.card : null,
+                    borderRadius: BorderRadius.circular(Radii.tile - 3),
+                  ),
+                  child: AppIcon(
+                    items[i].$1,
+                    size: Sizes.iconSmall,
+                    color: i == selected ? c.textPrimary : c.textTertiary,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

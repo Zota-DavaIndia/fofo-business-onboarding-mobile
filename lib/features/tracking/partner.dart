@@ -142,19 +142,8 @@ final customerInboxProvider = FutureProvider.autoDispose<({List<CustomerNotice> 
   );
 });
 
-/// Onboarding masters for the partner's forms. The endpoint is public to
-/// staff tokens only, so these are the defaults the server documents.
-const partnerDocTypes = <DocType>[
-  DocType(type: 'store_licence', label: 'Store licence', required: true, needsNumber: true, needsExpiry: true),
-  DocType(type: 'owner_pan_file', label: 'Owner PAN card', required: true),
-  DocType(type: 'id_proof', label: 'ID proof (Aadhaar)', required: true),
-  DocType(type: 'owner_photo', label: 'Your photo', required: true),
-  DocType(
-    type: 'drug_licence',
-    label: 'Drug licence',
-    needsNumber: true,
-    needsExpiry: true,
-    alternative: 'dl_fee_receipt',
-  ),
-  DocType(type: 'dl_fee_receipt', label: 'Drug licence fee receipt', alternativeFor: 'drug_licence'),
-];
+/// The lists the partner's forms are built from: store formats and the documents HO asks for.
+final partnerMastersProvider = FutureProvider.autoDispose<OnboardingMasters>((ref) async {
+  final res = await ref.watch(trackApiProvider).get<Map<String, dynamic>>('/partner/masters');
+  return OnboardingMasters.fromJson(res.data);
+});

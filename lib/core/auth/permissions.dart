@@ -19,6 +19,7 @@ abstract final class Perm {
   static const leaveApply = 'leave.apply';
   static const dayplanManage = 'dayplan.manage';
   static const ticketsRaise = 'tickets.raise';
+  static const reportsView = 'reports.view';
 }
 
 /// Used only while `/auth/me` has no `permissions` field. Roles are set up

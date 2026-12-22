@@ -100,6 +100,7 @@ class FieldOptions {
       ('other', 'Other'),
     ],
     this.activityTypes = const [],
+    this.ticketSubTopics = const {},
   });
 
   final List<(String, String)> stations;
@@ -113,6 +114,9 @@ class FieldOptions {
 
   /// Kinds of activity HO lists on the CRM's Field rules page. Empty: the form asks for none.
   final List<String> activityTypes;
+
+  /// Ticket topic code → its sub-topics, from HO's lists. A topic with none asks for no sub-topic.
+  final Map<String, List<String>> ticketSubTopics;
 
   static List<(String, String)> _opts(Object? raw, List<(String, String)> fallback) {
     final out = <(String, String)>[
@@ -132,6 +136,10 @@ class FieldOptions {
       receiptOver: (j['expense_receipt_over'] as num?)?.toDouble() ?? d.receiptOver,
       ticketCategories: _opts(j['ticket_categories'], d.ticketCategories),
       activityTypes: [for (final t in (j['activity_types'] as List? ?? const [])) '$t'],
+      ticketSubTopics: {
+        if (j['ticket_sub_topics'] case final Map<String, dynamic> m)
+          for (final e in m.entries) e.key: [for (final s in (e.value as List? ?? const [])) '$s'],
+      },
     );
   }
 }

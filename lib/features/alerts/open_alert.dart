@@ -5,6 +5,7 @@ import '../../core/widgets/form.dart';
 import '../field/calendar_screen.dart';
 import '../field/expenses_screen.dart';
 import '../field/leave_screen.dart';
+import '../field/store_screen.dart';
 import '../field/tickets_screen.dart';
 import '../leads/lead_detail_screen.dart';
 import '../onboarding/onboarding_detail_screen.dart';
@@ -32,6 +33,8 @@ void openAlert(BuildContext context, {String? entity, int? entityId}) {
       pushForm<void>(context, const ExpensesScreen());
     case 'leave':
       pushForm<void>(context, const LeaveScreen());
+    case 'store' when entityId != null:
+      pushForm<void>(context, StoreScreen(id: entityId));
     case 'activity':
       pushForm<void>(context, const CalendarScreen());
     default:

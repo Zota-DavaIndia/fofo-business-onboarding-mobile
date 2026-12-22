@@ -12,6 +12,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/widgets/form.dart';
 import '../../core/widgets/hscroll.dart';
 import '../../core/widgets/widgets.dart';
+import '../reports/reports_screen.dart';
 import 'day_tracker.dart';
 import 'calendar_screen.dart';
 import 'day_plan_screen.dart';
@@ -248,7 +249,8 @@ class WorkTiles extends ConsumerWidget {
     final leave = user?.can(Perm.leaveApply) ?? false;
     final plan = user?.can(Perm.dayplanManage) ?? false;
     final tickets = user?.can(Perm.ticketsRaise) ?? false;
-    if (!expenses && !leave && !plan && !tickets) return const SizedBox.shrink();
+    final reports = user?.can(Perm.reportsView) ?? false;
+    if (!expenses && !leave && !plan && !tickets && !reports) return const SizedBox.shrink();
     final month = monthKey(DateTime.now());
     final draft = expenses ? ref.watch(expensesProvider(month)).value?.totals[ExpenseStatus.draft] : null;
     final pending = leave ? ref.watch(leavesProvider).value?.pending : null;
@@ -264,6 +266,14 @@ class WorkTiles extends ConsumerWidget {
               ? 'Plan stores and leads'
               : '${stops.where((s) => s.status == StopStatus.done).length} of ${stops.length} visited',
           onTap: () => pushForm<void>(context, const DayPlanScreen()),
+        ),
+      if (reports)
+        _Tile(
+          icon: AppIcons.chart,
+          title: 'Reports',
+          tone: StatTone.lavender,
+          caption: 'Day plan and more',
+          onTap: () => pushForm<void>(context, const ReportsScreen()),
         ),
       if (plan)
         _Tile(

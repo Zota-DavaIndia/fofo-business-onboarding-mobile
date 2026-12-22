@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-22
+
+### Added
+
+- Leads and Opportunities tabs, with quick filters, a filter sheet, New badges, the last update and progress.
+- Pick who you're working with when you start the day.
+- Activities have a type, and managers can schedule them for their team. An activity alert opens it.
+- Expense claims take a rate and quantity (the total is worked out), the reporting place, a bill reference and several attachments. Claims are grouped by day with claimed and approved totals.
+- Tickets have a sub-topic, and can be filtered by day, who raised them and store.
+- Change a store's phone or email from its screen. HO approves it before the store changes.
+- Reports, with the Day plan report: days worked, distance, and stops planned and visited, by person.
+- Day plan stops show as a list or as tiles, with call and directions buttons.
+
+### Changed
+
+- My store asks for the documents set by head office, with their number and expiry date where needed, instead of a fixed list of six. Store formats come from the CRM too.
+- A document that became required after an onboarding's documents were sent is optional there.
+- Messages show at the top of the screen.
+
+### Fixed
+
+- Sending a rejected document again no longer ends in an error.
+
 ## [1.2.3] - 2026-11-16
 
 ### Changed

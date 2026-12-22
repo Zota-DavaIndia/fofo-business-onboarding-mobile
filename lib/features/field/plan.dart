@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/session.dart';
+import '../../core/masters.dart' show isoDay;
 import '../../core/sync/live_refresh.dart';
 import '../leads/lead.dart' show date, str;
 
@@ -72,6 +73,7 @@ class PlanStop {
     this.latitude,
     this.longitude,
     this.visit,
+    this.phone,
   });
 
   final int id;
@@ -85,6 +87,9 @@ class PlanStop {
   final double? latitude;
   final double? longitude;
   final StoreVisitInfo? visit;
+
+  /// The store owner's or the lead's mobile, to call from the plan.
+  final String? phone;
 
   bool get hasPin => latitude != null && longitude != null;
 
@@ -100,8 +105,32 @@ class PlanStop {
     latitude: _dbl(j['latitude']),
     longitude: _dbl(j['longitude']),
     visit: j['visit'] is Map<String, dynamic> ? StoreVisitInfo.fromJson(j['visit'] as Map<String, dynamic>) : null,
+    phone: str(j['phone']),
   );
 }
+
+/// Day plan shown as tiles (true) or as a list with the map (false), remembered on the phone.
+class DayPlanTilesNotifier extends Notifier<bool> {
+  static const _key = 'day_plan_view';
+
+  @override
+  bool build() {
+    _load();
+    return false;
+  }
+
+  Future<void> _load() async {
+    final v = await ref.read(secureStoreProvider).pref(_key);
+    if (v == 'tiles' && ref.mounted) state = true;
+  }
+
+  void set(bool tiles) {
+    state = tiles;
+    ref.read(secureStoreProvider).savePref(_key, tiles ? 'tiles' : 'list').ignore();
+  }
+}
+
+final dayPlanTilesProvider = NotifierProvider<DayPlanTilesNotifier, bool>(DayPlanTilesNotifier.new);
 
 final dayPlanProvider = FutureProvider.autoDispose<List<PlanStop>>((ref) async {
   ref.watch(liveSignalProvider(LiveTopic.field));
@@ -163,6 +192,8 @@ class StoreInfo {
     this.longitude,
     this.ownerName,
     this.ownerMobile,
+    this.ownerEmail,
+    this.contactChange,
     this.openVisit,
     this.recentVisits = const [],
     this.tickets = const [],
@@ -176,6 +207,10 @@ class StoreInfo {
   final double? longitude;
   final String? ownerName;
   final String? ownerMobile;
+  final String? ownerEmail;
+
+  /// A phone or email change this store is waiting on HO for.
+  final ({String? mobile, String? email})? contactChange;
   final StoreVisitInfo? openVisit;
   final List<StoreVisitInfo> recentVisits;
   final List<TicketInfo> tickets;
@@ -189,6 +224,10 @@ class StoreInfo {
     longitude: _dbl(j['longitude']),
     ownerName: str(j['owner_name']),
     ownerMobile: str(j['owner_mobile']),
+    ownerEmail: str(j['owner_email']),
+    contactChange: j['contact_change'] is Map
+        ? (mobile: str((j['contact_change'] as Map)['mobile']), email: str((j['contact_change'] as Map)['email']))
+        : null,
     openVisit: j['open_visit'] is Map<String, dynamic>
         ? StoreVisitInfo.fromJson(j['open_visit'] as Map<String, dynamic>)
         : null,
@@ -227,6 +266,7 @@ class TicketInfo {
     required this.statusLabel,
     required this.categoryLabel,
     required this.subject,
+    this.subTopic,
     this.storeName,
     this.partnerId,
     this.high = false,
@@ -243,6 +283,7 @@ class TicketInfo {
   final String statusLabel;
   final String categoryLabel;
   final String subject;
+  final String? subTopic;
   final String? storeName;
   final int? partnerId;
   final bool high;
@@ -261,12 +302,13 @@ class TicketInfo {
     statusLabel: '${j['status_label'] ?? j['status']}',
     categoryLabel: '${j['category_label'] ?? j['category']}',
     subject: '${j['subject'] ?? ''}',
+    subTopic: str(j['sub_topic']),
     storeName: str(j['store_name']),
     partnerId: _int(j['partner_id']),
     high: j['priority'] == 'high',
     description: str(j['description']),
     photoUrl: str(j['photo_url']),
-    raisedBy: str(j['raised_by']),
+    raisedBy: str(j['raised_by']) ?? str(j['raised_by_name']),
     createdAt: _at(j['created_at']),
     updates: [
       for (final u in (j['updates'] as List? ?? const []))
@@ -290,6 +332,78 @@ final ticketsProvider = FutureProvider.autoDispose.family<List<TicketInfo>, bool
     for (final t in res.data)
       if (t is Map<String, dynamic>) TicketInfo.fromJson(t),
   ];
+});
+
+/// The Tickets screen's filters: open or resolved, raised between two days, by one person, at one store.
+class TicketQuery {
+  const TicketQuery({this.open = true, this.from, this.to, this.userId, this.userName, this.partnerId, this.storeName});
+
+  final bool open;
+  final DateTime? from;
+  final DateTime? to;
+  final int? userId;
+  final String? userName;
+  final int? partnerId;
+  final String? storeName;
+
+  bool get filtered => from != null || to != null || userId != null || partnerId != null;
+
+  TicketQuery withOpen(bool v) => TicketQuery(
+    open: v,
+    from: from,
+    to: to,
+    userId: userId,
+    userName: userName,
+    partnerId: partnerId,
+    storeName: storeName,
+  );
+
+  Map<String, Object> get query => {
+    'status': open ? 'open' : 'closed',
+    if (from != null) 'from': isoDay(from!),
+    if (to != null) 'to': isoDay(to!),
+    'user_id': ?userId,
+    'partner_id': ?partnerId,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is TicketQuery &&
+      other.open == open &&
+      other.from == from &&
+      other.to == to &&
+      other.userId == userId &&
+      other.partnerId == partnerId;
+
+  @override
+  int get hashCode => Object.hash(open, from, to, userId, partnerId);
+}
+
+/// One page of tickets, with the people and stores that have tickets (for the filter pickers).
+class TicketPage {
+  const TicketPage(this.items, {this.people = const [], this.stores = const []});
+
+  final List<TicketInfo> items;
+  final List<(int, String)> people;
+  final List<(int, String)> stores;
+}
+
+final ticketPageProvider = FutureProvider.autoDispose.family<TicketPage, TicketQuery>((ref, q) async {
+  ref.watch(liveSignalProvider(LiveTopic.field));
+  final res = await ref.watch(apiClientProvider).get<List<dynamic>>('/tickets', query: q.query);
+  final f = (res.meta?['filters'] as Map?) ?? const {};
+  List<(int, String)> pairs(Object? raw) => [
+    for (final r in (raw is List ? raw : const []))
+      if (r is Map && r['id'] is num) ((r['id'] as num).toInt(), '${r['name'] ?? ''}'),
+  ];
+  return TicketPage(
+    [
+      for (final t in res.data)
+        if (t is Map<String, dynamic>) TicketInfo.fromJson(t),
+    ],
+    people: pairs(f['people']),
+    stores: pairs(f['stores']),
+  );
 });
 
 final ticketProvider = FutureProvider.autoDispose.family<TicketInfo, int>((ref, id) async {

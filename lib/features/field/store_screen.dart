@@ -181,23 +181,32 @@ class _StoreScreenState extends ConsumerState<StoreScreen> {
                 ],
               ),
             ),
-          if (s.ownerMobile != null) ...[
-            const SectionLabel('Contact'),
-            GroupedList(
-              children: [
-                ListRow(
-                  title: s.ownerName ?? s.ownerMobile!,
-                  subtitle: s.ownerName == null ? 'Owner' : 'Owner · ${s.ownerMobile}',
-                  leading: IconTile(
-                    AppIcons.phone,
-                    color: context.colors.accent,
-                    background: context.colors.accentTint,
-                  ),
-                  onTap: () => launchUrl(Uri(scheme: 'tel', path: s.ownerMobile)),
-                ),
-              ],
+          SectionLabel(
+            'Contact',
+            action: TextLink(
+              label: 'Edit',
+              onTap: () async {
+                final sent = await showStoreContactSheet(context, s);
+                if (sent == true) ref.invalidate(storeProvider(s.id));
+              },
             ),
-          ],
+          ),
+          GroupedList(
+            children: [
+              ListRow(
+                title: s.ownerName ?? s.ownerMobile ?? 'No phone yet',
+                subtitle: [
+                  if (s.ownerName != null) 'Owner',
+                  if (s.ownerName != null) ?s.ownerMobile,
+                  ?s.ownerEmail,
+                  if (s.contactChange case final ch?)
+                    '\nChange to ${[?ch.mobile, ?ch.email].join(' and ')} waiting for HO',
+                ].join(' · ').replaceAll(' · \n', '\n'),
+                leading: IconTile(AppIcons.phone, color: context.colors.accent, background: context.colors.accentTint),
+                onTap: s.ownerMobile == null ? null : () => launchUrl(Uri(scheme: 'tel', path: s.ownerMobile)),
+              ),
+            ],
+          ),
           if (s.latitude != null && s.longitude != null) ...[
             const SectionLabel('On the map'),
             MapCard(
@@ -322,6 +331,7 @@ class RaiseTicketScreen extends ConsumerStatefulWidget {
 
 class _RaiseTicketScreenState extends ConsumerState<RaiseTicketScreen> with FormSubmit {
   String? _category;
+  String? _subTopic;
   bool _high = false;
   final _subject = TextEditingController();
   final _description = TextEditingController();
@@ -342,6 +352,7 @@ class _RaiseTicketScreenState extends ConsumerState<RaiseTicketScreen> with Form
     setState(() {
       _err.clear();
       if (_category == null) _err['category'] = 'Choose what the issue is about.';
+      if (_category != null && _subTopics.isNotEmpty && _subTopic == null) _err['sub_topic'] = 'Choose the sub-topic.';
       if (_subject.text.trim().length < 3) _err['subject'] = 'Say what the problem is.';
     });
     if (_err.isNotEmpty) return;
@@ -362,6 +373,7 @@ class _RaiseTicketScreenState extends ConsumerState<RaiseTicketScreen> with Form
           'client_uuid': _clientId,
           'partner_id': widget.store.id,
           'category': _category,
+          'sub_topic': ?_subTopic,
           'priority': _high ? 'high' : 'normal',
           'subject': _subject.text.trim(),
           'description': desc.isEmpty ? null : desc,
@@ -371,9 +383,14 @@ class _RaiseTicketScreenState extends ConsumerState<RaiseTicketScreen> with Form
     }, done: 'Ticket raised');
   }
 
+  List<String> get _subTopics =>
+      (ref.read(appConfigProvider).value ?? const AppConfig()).field.ticketSubTopics[_category] ?? const [];
+
   @override
   Widget build(BuildContext context) {
-    final cats = (ref.watch(appConfigProvider).value ?? const AppConfig()).field.ticketCategories;
+    final opts = (ref.watch(appConfigProvider).value ?? const AppConfig()).field;
+    final cats = opts.ticketCategories;
+    final subs = opts.ticketSubTopics[_category] ?? const <String>[];
     return FormPage(
       title: 'Raise ticket',
       submitLabel: 'Raise ticket',
@@ -385,9 +402,28 @@ class _RaiseTicketScreenState extends ConsumerState<RaiseTicketScreen> with Form
           label: 'About',
           options: cats,
           value: _category,
-          onChanged: (v) => setState(() => _category = v),
+          onChanged: (v) => setState(() {
+            if (v != _category) _subTopic = null;
+            _category = v;
+          }),
           errorText: _e('category'),
         ),
+        if (subs.isNotEmpty)
+          PickerField(
+            label: 'Sub-topic',
+            value: _subTopic,
+            hint: 'Choose a sub-topic',
+            errorText: _e('sub_topic'),
+            onTap: () async {
+              final s = await showChoiceSheet<String>(
+                context,
+                title: 'Sub-topic',
+                options: [for (final s in subs) (s, s)],
+                selected: _subTopic,
+              );
+              if (s != null) setState(() => _subTopic = s);
+            },
+          ),
         AppField(
           controller: _subject,
           label: 'Problem',
@@ -465,6 +501,120 @@ class _RaiseTicketScreenState extends ConsumerState<RaiseTicketScreen> with Form
             },
           ),
       ],
+    );
+  }
+}
+
+/// "Change store contact": a new phone or email, sent to HO, who approves it before the store changes.
+Future<bool?> showStoreContactSheet(BuildContext context, StoreInfo store) {
+  return showModalBottomSheet<bool>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    backgroundColor: context.colors.card,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(Radii.sheet))),
+    builder: (_) => _StoreContactSheet(store: store),
+  );
+}
+
+class _StoreContactSheet extends ConsumerStatefulWidget {
+  const _StoreContactSheet({required this.store});
+
+  final StoreInfo store;
+
+  @override
+  ConsumerState<_StoreContactSheet> createState() => _StoreContactSheetState();
+}
+
+class _StoreContactSheetState extends ConsumerState<_StoreContactSheet> {
+  late final _mobile = TextEditingController(
+    text: widget.store.contactChange?.mobile ?? widget.store.ownerMobile ?? '',
+  );
+  late final _email = TextEditingController(text: widget.store.contactChange?.email ?? widget.store.ownerEmail ?? '');
+  final _err = <String, String>{};
+  bool _sending = false;
+
+  @override
+  void dispose() {
+    _mobile.dispose();
+    _email.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final mobile = _mobile.text.replaceAll(RegExp(r'\D'), '');
+    final email = _email.text.trim();
+    final changedMobile = mobile.isNotEmpty && mobile != widget.store.ownerMobile;
+    final changedEmail = email.isNotEmpty && email.toLowerCase() != (widget.store.ownerEmail ?? '').toLowerCase();
+    setState(() {
+      _err.clear();
+      if (mobile.isNotEmpty && !RegExp(r'^[6-9]\d{9}$').hasMatch(mobile)) {
+        _err['mobile'] = 'Enter a 10-digit mobile number.';
+      }
+      if (email.isNotEmpty && !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+        _err['email'] = 'Enter a valid email.';
+      }
+      if (_err.isEmpty && !changedMobile && !changedEmail) _err['mobile'] = 'Change the phone or the email first.';
+    });
+    if (_err.isNotEmpty) return;
+    setState(() => _sending = true);
+    try {
+      await ref
+          .read(apiClientProvider)
+          .patch<Object?>(
+            '/stores/${widget.store.id}/contact',
+            body: {if (changedMobile) 'mobile': mobile, if (changedEmail) 'email': email},
+          );
+      if (!mounted) return;
+      showSaved(context, 'Sent to HO for approval');
+      Navigator.of(context).pop(true);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _err.addAll({for (final f in e.fieldErrors.entries) f.key: f.value.first});
+      });
+      if (e.fieldErrors.isEmpty) showSaveError(context, e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SheetBody(
+        title: 'Change store contact',
+        footer: Padding(
+          padding: const EdgeInsets.only(top: Space.md),
+          child: AppButton(label: 'Send for approval', loading: _sending, onPressed: _sending ? null : _send),
+        ),
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: Space.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('HO checks it before the store changes.', style: context.text.secondary),
+                const SizedBox(height: Space.md),
+                AppField(
+                  controller: _mobile,
+                  label: 'Mobile',
+                  keyboardType: TextInputType.phone,
+                  maxLength: 10,
+                  errorText: _err['mobile'],
+                ),
+                const SizedBox(height: Space.sm),
+                AppField(
+                  controller: _email,
+                  label: 'Email',
+                  keyboardType: TextInputType.emailAddress,
+                  errorText: _err['email'],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

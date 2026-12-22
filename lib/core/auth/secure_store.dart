@@ -50,6 +50,11 @@ class SecureStore {
     await _s.delete(key: _trackKey);
   }
 
+  /// A small per-phone preference, such as how a list is shown.
+  Future<String?> pref(String key) => _s.read(key: 'pref_$key');
+
+  Future<void> savePref(String key, String value) => _s.write(key: 'pref_$key', value: value);
+
   /// Stable id for this install, sent at login so an admin can approve
   /// the device. Created once.
   /// The phone's own ID (Android ID / iOS identifierForVendor), which survives reinstalling the app, so the

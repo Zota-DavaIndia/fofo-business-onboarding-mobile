@@ -532,7 +532,9 @@ class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit {
           'pharmacist_reg_no': ?_t(_pharmacistReg),
         },
       );
-      for (final t in types) {
+      // Rejected ones last: the CRM closes the step for review as soon as none is left.
+      bool wasRejected(DocType t) => _existing(t.type)?.rejected ?? false;
+      for (final t in [...types.where((t) => !wasRejected(t)), ...types.where(wasRejected)]) {
         final d = _doc(t.type);
         if (d.file == null) continue;
         setState(() => _stage = 'Uploading ${t.label}…');
@@ -556,13 +558,13 @@ class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit {
   @override
   Widget build(BuildContext context) {
     final o = widget.onboarding;
-    final masters = ref.watch(onboardingMastersProvider(o.model ?? 'FOFO'));
-    final types = masters.value?.documentTypes ?? const <DocType>[];
+    final docs = ref.watch(onboardingDocTypesProvider((id: o.id, model: o.model ?? 'FOFO')));
+    final types = docs.value ?? const <DocType>[];
     return FormPage(
       title: 'Owner, KYC and licences',
       submitLabel: submitting && _stage.isNotEmpty ? _stage : 'Send for review',
       submitting: submitting,
-      onSubmit: masters.hasValue ? () => _save(types) : null,
+      onSubmit: docs.hasValue ? () => _save(types) : null,
       children: [
         Text('${o.name} · ${o.number}', style: context.text.label),
         _Rejection(o.step(StepKey.ownerDocuments)),
@@ -646,7 +648,7 @@ class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit {
           ],
         ),
         const SectionLabel('Documents'),
-        if (masters.isLoading)
+        if (docs.isLoading)
           const SkeletonScope(
             label: 'Loading document list',
             child: SkeletonRows(count: 4, lead: BoneLead.tile),

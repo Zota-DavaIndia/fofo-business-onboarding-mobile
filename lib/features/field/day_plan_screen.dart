@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/session.dart';
 import '../../core/icons/app_icon.dart';
@@ -16,12 +17,6 @@ import '../../core/widgets/widgets.dart';
 import '../leads/lead_detail_screen.dart';
 import 'plan.dart';
 import 'store_screen.dart';
-
-Tone _tone(StopStatus s) => switch (s) {
-  StopStatus.planned => Tone.neutral,
-  StopStatus.checkedIn => Tone.info,
-  StopStatus.done => Tone.success,
-};
 
 PinTone _pin(StopStatus s) => switch (s) {
   StopStatus.planned => PinTone.accent,
@@ -66,6 +61,7 @@ class DayPlanScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final plan = ref.watch(dayPlanProvider);
+    final tiles = ref.watch(dayPlanTilesProvider);
     return PageBody(
       onRefresh: () => ref.refresh(dayPlanProvider.future),
       header: PageHeader(
@@ -131,44 +127,42 @@ class DayPlanScreen extends ConsumerWidget {
                 ),
           ];
           return [
-            Text('$done of ${stops.length} visited', style: context.text.secondary),
-            if (pins.isNotEmpty) MapCard(pins: pins, height: 200),
-            const SectionLabel('Stops'),
-            GroupedList(
+            Row(
               children: [
-                for (var i = 0; i < stops.length; i++)
-                  GestureDetector(
-                    onLongPress: () => _remove(context, ref, stops[i]),
-                    child: ListRow(
-                      title: stops[i].name,
-                      subtitle: [
-                        stops[i].isStore ? 'Store' : 'Lead',
-                        ?stops[i].subtitle,
-                        if (!stops[i].hasPin) 'no pin yet',
-                      ].join(' · '),
-                      leading: Container(
-                        width: 32,
-                        height: 32,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: stops[i].isStore
-                              ? context.colors.tintOf(context.colors.info)
-                              : context.colors.accentTint,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Text(
-                          '${i + 1}',
-                          style: context.text.bodyStrong.copyWith(
-                            color: stops[i].isStore ? context.colors.info : context.colors.accent,
-                          ),
-                        ),
-                      ),
-                      trailing: StatusBadge(stops[i].status.label, tone: _tone(stops[i].status)),
-                      onTap: () => _open(context, ref, stops[i]),
-                    ),
-                  ),
+                Expanded(child: Text('$done of ${stops.length} visited', style: context.text.secondary)),
+                SegmentedIcons(
+                  selected: tiles ? 1 : 0,
+                  items: const [(AppIcons.listView, 'List'), (AppIcons.grid, 'Tiles')],
+                  onSelect: (i) => ref.read(dayPlanTilesProvider.notifier).set(i == 1),
+                ),
               ],
             ),
+            if (tiles)
+              _StopTiles(stops: stops, onOpen: (s) => _open(context, ref, s), onRemove: (s) => _remove(context, ref, s))
+            else ...[
+              if (pins.isNotEmpty) MapCard(pins: pins, height: 200),
+              const SectionLabel('Stops'),
+              GroupedList(
+                children: [
+                  for (var i = 0; i < stops.length; i++)
+                    GestureDetector(
+                      onLongPress: () => _remove(context, ref, stops[i]),
+                      child: ListRow(
+                        title: stops[i].name,
+                        subtitle: [
+                          stops[i].isStore ? 'Store' : 'Lead',
+                          ?stops[i].subtitle,
+                          if (stops[i].status != StopStatus.planned) stops[i].status.label,
+                          if (!stops[i].hasPin) 'no pin yet',
+                        ].join(' · '),
+                        leading: _StopNumber(index: i, stop: stops[i]),
+                        trailing: _StopActions(stop: stops[i]),
+                        onTap: () => _open(context, ref, stops[i]),
+                      ),
+                    ),
+                ],
+              ),
+            ],
             Text('Hold a planned stop to remove it.', style: context.text.label),
           ];
         },
@@ -279,6 +273,123 @@ class _AddStopsScreenState extends ConsumerState<AddStopsScreen> {
             ],
           ),
       ],
+    );
+  }
+}
+
+/// The stop's place in the day, blue for stores and clay for leads.
+class _StopNumber extends StatelessWidget {
+  const _StopNumber({required this.index, required this.stop});
+
+  final int index;
+  final PlanStop stop;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = stop.isStore ? context.colors.info : context.colors.accent;
+    return Container(
+      width: 32,
+      height: 32,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: context.colors.tintOf(color), shape: BoxShape.circle),
+      child: Text('${index + 1}', style: context.text.bodyStrong.copyWith(color: color)),
+    );
+  }
+}
+
+/// Call and directions for a stop; a button is left out when there's no number or no pin.
+class _StopActions extends StatelessWidget {
+  const _StopActions({required this.stop});
+
+  final PlanStop stop;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (stop.phone case final phone?)
+          IconTile(
+            AppIcons.phone,
+            size: 36,
+            iconSize: 18,
+            color: c.accent,
+            background: c.accentTint,
+            semanticLabel: 'Call ${stop.name}',
+            onTap: () => launchUrl(Uri(scheme: 'tel', path: phone)),
+          ),
+        if (stop.hasPin) ...[
+          const SizedBox(width: Space.xs),
+          IconTile(
+            AppIcons.navigate,
+            size: 36,
+            iconSize: 18,
+            color: c.accent,
+            background: c.accentTint,
+            semanticLabel: 'Directions to ${stop.name}',
+            onTap: () => openInMaps(stop.latitude!, stop.longitude!, directions: true),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// The stops as two-column tiles: number, name, code and status, then call and directions.
+class _StopTiles extends StatelessWidget {
+  const _StopTiles({required this.stops, required this.onOpen, required this.onRemove});
+
+  final List<PlanStop> stops;
+  final ValueChanged<PlanStop> onOpen;
+  final ValueChanged<PlanStop> onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final w = (box.maxWidth - Space.sm) / 2;
+        return Wrap(
+          spacing: Space.sm,
+          runSpacing: Space.sm,
+          children: [
+            for (var i = 0; i < stops.length; i++)
+              SizedBox(
+                width: w,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onOpen(stops[i]),
+                  onLongPress: () => onRemove(stops[i]),
+                  child: AppCard(
+                    padding: const EdgeInsets.all(Space.md),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _StopNumber(index: i, stop: stops[i]),
+                        const SizedBox(height: Space.sm),
+                        Text(
+                          stops[i].name,
+                          style: context.text.bodyStrong,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          [
+                            stops[i].isStore ? 'Store' : 'Lead',
+                            if (stops[i].status != StopStatus.planned) stops[i].status.label,
+                          ].join(' · '),
+                          style: context.text.label,
+                        ),
+                        const SizedBox(height: Space.sm),
+                        _StopActions(stop: stops[i]),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
