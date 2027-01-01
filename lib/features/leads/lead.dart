@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/session.dart';
 import '../../core/format.dart';
+import '../../core/storage/list_pages.dart';
 import '../../core/storage/saved_data.dart';
 import '../../core/sync/live_refresh.dart';
 
@@ -412,11 +413,17 @@ class LeadQueueNotifier extends Notifier<LeadQueue?> {
 
 final leadQueueProvider = NotifierProvider<LeadQueueNotifier, LeadQueue?>(LeadQueueNotifier.new);
 
-/// One page of the Leads screen: the rows, and how many leads and opportunities match the search and dates.
+/// What the Leads screen shows: the rows loaded so far, and how many leads and opportunities match the search and dates.
 class LeadPage {
-  const LeadPage(this.items, {this.counts = const {}});
+  const LeadPage(this.items, {this.counts = const {}, this.list = 'leads', this.total});
 
   final List<Lead> items;
+
+  /// The name its pages go by, for `showMore`.
+  final String list;
+
+  /// How many match in all; null when the CRM didn't say.
+  final int? total;
   final Map<LeadTab, int> counts;
 }
 
@@ -436,33 +443,44 @@ final leadsProvider = FutureProvider.autoDispose<LeadPage>((ref) {
     ...refine.query,
   };
   final list = 'leads/${Uri(queryParameters: query).query}';
+  final name = search.isEmpty ? list : '$list&q=$search';
+  final pages = pagesOf(ref, name);
   return loadOrSaved(
     ref,
     name: 'leads',
-    key: search.isEmpty ? list : '$list&q=$search',
+    key: name,
     keep: search.isEmpty,
-    load: () => api.get('/leads', query: {...query, if (search.isNotEmpty) 'q': search, 'per_page': 100}),
-    parse: _page,
+    load: () => api.getPages('/leads', query: {...query, if (search.isNotEmpty) 'q': search}, pages: pages),
+    parse: (data, meta) {
+      pagesLoaded(ref, name, meta);
+      return _page(data, meta, name);
+    },
     // Searching without a network looks through the saved copy of the list on screen.
     orElse: (store, account) async {
       final all = search.isEmpty ? null : await savedList(store, account, list);
       if (all == null) return null;
       final q = search.toLowerCase();
       return (
-        value: _page([
-          for (final r in all.rows)
-            if ([r['name'], r['mobile'], r['lead_no']].any((v) => '${v ?? ''}'.toLowerCase().contains(q))) r,
-        ], null),
+        value: _page(
+          [
+            for (final r in all.rows)
+              if ([r['name'], r['mobile'], r['lead_no']].any((v) => '${v ?? ''}'.toLowerCase().contains(q))) r,
+          ],
+          null,
+          name,
+        ),
         at: all.at,
       );
     },
   );
 });
 
-LeadPage _page(Object? data, Map<String, dynamic>? meta) {
+LeadPage _page(Object? data, Map<String, dynamic>? meta, String list) {
   final counts = meta?['tab_counts'];
   return LeadPage(
     [for (final l in data as List) Lead.fromJson(l as Map<String, dynamic>)],
+    list: list,
+    total: (meta?['total'] as num?)?.toInt(),
     counts: {
       if (counts is Map)
         for (final t in LeadTab.values)

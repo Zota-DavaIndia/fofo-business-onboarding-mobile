@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/session.dart';
 import '../../core/masters.dart';
+import '../../core/storage/list_pages.dart';
 import '../../core/storage/saved_data.dart';
 import '../../core/sync/live_refresh.dart';
 import '../leads/lead.dart' show date, str;
@@ -118,8 +119,8 @@ final todaysVisitsProvider = FutureProvider.autoDispose<List<Visit>>((ref) async
   ref.watch(liveSignalProvider(LiveTopic.visits));
   final res = await ref
       .watch(apiClientProvider)
-      .get<List<dynamic>>('/visits', query: {'date': isoDay(DateTime.now()), 'status': VisitStatus.scheduled});
-  return _parse(res.data)..sort(_byTime);
+      .getPages('/visits', query: {'date': isoDay(DateTime.now()), 'status': VisitStatus.scheduled});
+  return _parse(res.data as List)..sort(_byTime);
 });
 
 /// The tabs on the Visits screen.
@@ -143,7 +144,8 @@ class VisitsTabNotifier extends Notifier<VisitsTab> {
 final visitsTabProvider = NotifierProvider<VisitsTabNotifier, VisitsTab>(VisitsTabNotifier.new);
 
 /// The list for one tab. Today and upcoming run earliest first; done runs
-/// newest first.
+/// newest first, some pages at a time. The CRM sends the latest date first, so the other two load in full:
+/// the soonest visits are on its last page.
 final visitsProvider = FutureProvider.autoDispose.family<List<Visit>, VisitsTab>((ref, tab) {
   ref.watch(liveSignalProvider(LiveTopic.visits));
   final api = ref.watch(apiClientProvider);
@@ -163,12 +165,17 @@ final visitsProvider = FutureProvider.autoDispose.family<List<Visit>, VisitsTab>
   }
 
   final today = isoDay(now);
+  final list = 'visits/${tab.name}';
+  final pages = tab == VisitsTab.done ? pagesOf(ref, list) : null;
   return loadOrSaved(
     ref,
-    name: 'visits/${tab.name}',
+    name: list,
     key: tab == VisitsTab.today ? 'visits/today/$today' : null,
-    load: () => api.get('/visits', query: query),
-    parse: (data, _) => shown(data),
+    load: () => api.getPages('/visits', query: query, pages: pages, perPage: pages == null ? 100 : 50),
+    parse: (data, meta) {
+      if (pages != null) pagesLoaded(ref, list, meta);
+      return shown(data);
+    },
     // A new day without a network: what was planned for it, from the saved Upcoming list.
     orElse: (store, account) async {
       final next = tab == VisitsTab.today ? await savedList(store, account, 'visits/upcoming') : null;

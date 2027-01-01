@@ -19,16 +19,19 @@ String formatWhen(DateTime d, {DateTime? now}) {
   final day = switch (days) {
     0 => 'today',
     1 => 'yesterday',
-    _ => formatShortDay(d),
+    _ => formatShortDay(d, now: n),
   };
   return '$day at ${formatTime(d)}';
 }
 
 /// "17 Oct", or "17 Oct 2025" when it isn't this year.
-String formatShortDay(DateTime d) {
+String formatShortDay(DateTime d, {DateTime? now}) {
   final full = formatDay(d);
-  return d.year == DateTime.now().year ? full.substring(0, full.length - 5) : full;
+  return d.year == (now ?? DateTime.now()).year ? full.substring(0, full.length - 5) : full;
 }
+
+/// "12.75", "320": the exact number, for a field the user edits.
+String editNumber(double d) => d == d.roundToDouble() ? '${d.toInt()}' : '$d';
 
 /// A UTR as the bank checks it: spaces and hyphens dropped, upper case.
 String cleanUtr(String input) => input.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
@@ -52,7 +55,7 @@ String formatAgo(DateTime d, {DateTime? now}) {
   final today = DateTime(n.year, n.month, n.day);
   if (!d.isBefore(today)) return '${diff.inHours}h ago';
   if (!d.isBefore(today.subtract(const Duration(days: 1)))) return 'Yesterday';
-  return formatShortDay(d);
+  return formatShortDay(d, now: n);
 }
 
 /// "2026-11-21", the date format the CRM's filters take.

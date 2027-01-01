@@ -349,20 +349,20 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> with Form
   late String? _category = widget.expense?.category;
   late String? _mode = widget.expense?.travelMode;
   late final _km = TextEditingController(
-    text: widget.expense?.distanceKm == null ? '' : formatDays(widget.expense!.distanceKm!),
+    text: widget.expense?.distanceKm == null ? '' : editNumber(widget.expense!.distanceKm!),
   );
   late final _place = TextEditingController(text: widget.expense?.reportingPlace ?? '');
   // A claim from before rate and quantity existed opens as its amount × 1.
   late final _rate = TextEditingController(
     text: switch (widget.expense) {
       null => '',
-      final e => formatDays(e.rate ?? e.amount),
+      final e => editNumber(e.rate ?? e.amount),
     },
   );
   late final _qty = TextEditingController(
     text: switch (widget.expense) {
       null => '1',
-      final e => formatDays(e.quantity ?? 1),
+      final e => editNumber(e.quantity ?? 1),
     },
   );
   late final _bill = TextEditingController(text: widget.expense?.billReference ?? '');

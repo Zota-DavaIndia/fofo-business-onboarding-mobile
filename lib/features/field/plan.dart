@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/session.dart';
 import '../../core/masters.dart' show isoDay;
+import '../../core/storage/list_pages.dart';
 import '../../core/storage/saved_data.dart';
 import '../../core/sync/live_refresh.dart';
 import '../leads/lead.dart' show date, str;
@@ -357,11 +358,9 @@ class TicketInfo {
 
 final ticketsProvider = FutureProvider.autoDispose.family<List<TicketInfo>, bool>((ref, open) async {
   ref.watch(liveSignalProvider(LiveTopic.field));
-  final res = await ref
-      .watch(apiClientProvider)
-      .get<List<dynamic>>('/tickets', query: {'status': open ? 'open' : 'closed'});
+  final res = await ref.watch(apiClientProvider).getPages('/tickets', query: {'status': open ? 'open' : 'closed'});
   return [
-    for (final t in res.data)
+    for (final t in res.data as List)
       if (t is Map<String, dynamic>) TicketInfo.fromJson(t),
   ];
 });
@@ -398,6 +397,9 @@ class TicketQuery {
     'partner_id': ?partnerId,
   };
 
+  /// The name its pages go by, for `showMore`.
+  String get list => 'tickets/${Uri(queryParameters: query.map((k, v) => MapEntry(k, '$v'))).query}';
+
   @override
   bool operator ==(Object other) =>
       other is TicketQuery &&
@@ -411,7 +413,7 @@ class TicketQuery {
   int get hashCode => Object.hash(open, from, to, userId, partnerId);
 }
 
-/// One page of tickets, with the people and stores that have tickets (for the filter pickers).
+/// The tickets loaded so far, with the people and stores that have tickets (for the filter pickers).
 class TicketPage {
   const TicketPage(this.items, {this.people = const [], this.stores = const []});
 
@@ -422,7 +424,9 @@ class TicketPage {
 
 final ticketPageProvider = FutureProvider.autoDispose.family<TicketPage, TicketQuery>((ref, q) async {
   ref.watch(liveSignalProvider(LiveTopic.field));
-  final res = await ref.watch(apiClientProvider).get<List<dynamic>>('/tickets', query: q.query);
+  final pages = pagesOf(ref, q.list);
+  final res = await ref.watch(apiClientProvider).getPages('/tickets', query: q.query, pages: pages);
+  pagesLoaded(ref, q.list, res.meta);
   final f = (res.meta?['filters'] as Map?) ?? const {};
   List<(int, String)> pairs(Object? raw) => [
     for (final r in (raw is List ? raw : const []))
@@ -430,7 +434,7 @@ final ticketPageProvider = FutureProvider.autoDispose.family<TicketPage, TicketQ
   ];
   return TicketPage(
     [
-      for (final t in res.data)
+      for (final t in res.data as List)
         if (t is Map<String, dynamic>) TicketInfo.fromJson(t),
     ],
     people: pairs(f['people']),

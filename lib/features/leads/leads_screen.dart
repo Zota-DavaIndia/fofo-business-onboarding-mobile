@@ -9,6 +9,7 @@ import '../../core/auth/session.dart';
 import '../../core/format.dart';
 import '../../core/icons/app_icon.dart';
 import '../../core/masters.dart';
+import '../../core/storage/list_pages.dart';
 import '../../core/storage/saved_data.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
@@ -218,8 +219,9 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                         ),
                     ],
                   ),
+                  ...showMore(ref, p.list),
                   Text(
-                    '${p.items.length} ${tab == LeadTab.opportunities ? (p.items.length == 1 ? 'opportunity' : 'opportunities') : (p.items.length == 1 ? 'lead' : 'leads')}',
+                    '${p.items.length}${(p.total ?? 0) > p.items.length ? ' of ${p.total}' : ''} ${tab == LeadTab.opportunities ? (p.items.length == 1 ? 'opportunity' : 'opportunities') : (p.items.length == 1 ? 'lead' : 'leads')}',
                     style: context.text.label,
                   ),
                 ],

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/session.dart';
+import '../../core/network/api_client.dart';
 import '../../core/sync/live_refresh.dart';
 import '../leads/lead.dart' show date, str;
 
@@ -95,13 +96,18 @@ class Colleague {
 }
 
 /// Managers (direct first), colleagues under the same manager, then reports.
-final teamProvider = FutureProvider<List<Colleague>>((ref) async {
-  final res = await ref.watch(apiClientProvider).get<Object?>('/team');
-  final data = res.data;
+Future<List<Colleague>> fetchTeam(ApiClient api) async {
+  final data = (await api.get<Object?>('/team')).data;
   return [
     for (final c in data is List ? data : const [])
       if (c is Map<String, dynamic>) Colleague.fromJson(c),
   ];
+}
+
+/// Let go with its screen, and loaded again for another user.
+final teamProvider = FutureProvider.autoDispose<List<Colleague>>((ref) {
+  ref.watch(staffAccountProvider);
+  return fetchTeam(ref.watch(apiClientProvider));
 });
 
 typedef Today = ({DayState state, WorkDay? day});
@@ -114,7 +120,9 @@ Today parseToday(Object? data) {
   );
 }
 
-final todayProvider = FutureProvider<Today>((ref) async {
+/// Let go at sign-out, so the next user never starts from this one's day.
+final todayProvider = FutureProvider.autoDispose<Today>((ref) async {
+  ref.watch(staffAccountProvider);
   ref.watch(liveSignalProvider(LiveTopic.field));
   final res = await ref.watch(apiClientProvider).get<Object?>('/attendance/today');
   return parseToday(res.data);

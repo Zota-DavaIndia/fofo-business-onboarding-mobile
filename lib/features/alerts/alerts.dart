@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/session.dart';
+import '../../core/storage/list_pages.dart';
 import '../../core/sync/live_refresh.dart';
 import '../leads/lead.dart' show date, str;
 
@@ -58,9 +59,11 @@ typedef Inbox = ({List<Alert> items, int unread});
 
 final alertsProvider = FutureProvider.autoDispose<Inbox>((ref) async {
   ref.watch(liveSignalProvider(LiveTopic.alerts));
-  final res = await ref.watch(apiClientProvider).get<List<dynamic>>('/notifications');
+  final pages = pagesOf(ref, 'alerts');
+  final res = await ref.watch(apiClientProvider).getPages('/notifications', pages: pages, perPage: 50);
+  pagesLoaded(ref, 'alerts', res.meta);
   return (
-    items: [for (final n in res.data) Alert.fromJson(n as Map<String, dynamic>)],
+    items: [for (final n in res.data as List) Alert.fromJson(n as Map<String, dynamic>)],
     unread: (res.meta?['unread_count'] as num?)?.toInt() ?? 0,
   );
 });

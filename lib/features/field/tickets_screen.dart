@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/format.dart';
 import '../../core/icons/app_icon.dart';
+import '../../core/storage/list_pages.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/form.dart';
@@ -134,6 +135,7 @@ class _TicketsScreenState extends ConsumerState<TicketsScreen> {
                         ),
                     ],
                   ),
+                  ...showMore(ref, _q.list),
                 ],
         ),
       ],

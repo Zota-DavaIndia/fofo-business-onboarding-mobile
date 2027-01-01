@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../../core/icons/app_icon.dart';
+import '../../core/storage/list_pages.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/page.dart';
@@ -120,6 +121,7 @@ class AlertsScreen extends ConsumerWidget {
                         ),
                     ],
                   ),
+                  ...showMore(ref, 'alerts'),
                 ],
         ),
       ],

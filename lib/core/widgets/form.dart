@@ -43,16 +43,23 @@ class FormPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => FocusScope.of(context).unfocus(),
-      child: PageBody(
-        bottom: ActionBar(
-          children: [AppButton(label: submitLabel, icon: submitIcon, loading: submitting, onPressed: onSubmit)],
+    return PopScope(
+      // Leaving halfway would drop the rest of what is being sent, without a word.
+      canPop: !submitting,
+      onPopInvokedWithResult: (left, _) {
+        if (!left) showToast(context, 'Still sending. Wait until it finishes.');
+      },
+      child: GestureDetector(
+        onTap: () => FocusScope.of(context).unfocus(),
+        child: PageBody(
+          bottom: ActionBar(
+            children: [AppButton(label: submitLabel, icon: submitIcon, loading: submitting, onPressed: onSubmit)],
+          ),
+          children: [
+            PageHeader(title, onBack: canClose ? () => Navigator.of(context).maybePop() : null, trailing: trailing),
+            ...children,
+          ],
         ),
-        children: [
-          PageHeader(title, onBack: canClose ? () => Navigator.of(context).maybePop() : null, trailing: trailing),
-          ...children,
-        ],
       ),
     );
   }

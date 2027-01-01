@@ -17,6 +17,7 @@ import '../../core/widgets/page.dart';
 import '../../core/widgets/skeleton.dart';
 import '../../core/widgets/submit.dart';
 import '../../core/widgets/widgets.dart';
+import '../field/gps.dart';
 import '../onboarding/onboarding.dart';
 import '../onboarding/step_details.dart';
 import 'partner.dart';
@@ -92,6 +93,9 @@ class _PartnerStoreState extends ConsumerState<PartnerStoreScreen>
   late String? _format = _s.format?.toLowerCase();
   late double? _lat = _s.latitude;
   late double? _lng = _s.longitude;
+
+  /// Whether the pin came from a mock location. Null for a pin the CRM already has.
+  bool? _mock;
   PickedFile? _photo;
   bool _locating = false;
   final _err = <String, String>{};
@@ -110,13 +114,14 @@ class _PartnerStoreState extends ConsumerState<PartnerStoreScreen>
   };
 
   @override
-  Map<String, Object?> draftChoices() => {'format': _format, 'lat': _lat, 'lng': _lng};
+  Map<String, Object?> draftChoices() => {'format': _format, 'lat': _lat, 'lng': _lng, 'mock': _mock};
 
   @override
   void restoreChoices(Map<String, dynamic> saved) {
     _format = saved['format'] as String?;
     _lat = (saved['lat'] as num?)?.toDouble();
     _lng = (saved['lng'] as num?)?.toDouble();
+    _mock = saved['mock'] as bool?;
   }
 
   @override
@@ -151,12 +156,14 @@ class _PartnerStoreState extends ConsumerState<PartnerStoreScreen>
     if (!mounted) return;
     setState(() {
       _locating = false;
-      if (p != null) {
+      if (p != null && !p.isMocked) {
         _lat = p.latitude;
         _lng = p.longitude;
+        _mock = false;
       }
     });
     if (p == null) showSaveError(context, "Couldn't get your location. Check that location is on.");
+    if (p?.isMocked ?? false) showSaveError(context, mockPinMessage);
   }
 
   void _save() {
@@ -180,6 +187,7 @@ class _PartnerStoreState extends ConsumerState<PartnerStoreScreen>
           'carpet_area_sqft': int.tryParse(_area.text.trim()),
           'latitude': _lat,
           'longitude': _lng,
+          'is_mock_location': _mock == null ? null : (_mock! ? 1 : 0), // a form field: the CRM reads 1 or 0
           'address': _t(_address),
           'pincode': _pincode.text.trim(),
           'city': _t(_city),
@@ -701,7 +709,12 @@ class PartnerReportPaymentScreen extends ConsumerStatefulWidget {
 class _PartnerReportPaymentState extends ConsumerState<PartnerReportPaymentScreen>
     with FormSubmit, _PartnerSubmit, FormDraft, _PartnerDraft {
   final _utr = TextEditingController();
-  late final _amount = TextEditingController(text: widget.fee?.toReport?.round().toString() ?? '');
+  late final _amount = TextEditingController(
+    text: switch (widget.fee?.toReport) {
+      null => '',
+      final left => editNumber(left),
+    },
+  );
   final _payer = TextEditingController();
   final _account = TextEditingController();
   final _bank = TextEditingController();

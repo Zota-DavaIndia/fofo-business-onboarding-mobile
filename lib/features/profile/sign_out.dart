@@ -23,7 +23,7 @@ Future<void> signOutStaff(BuildContext context, WidgetRef ref) async {
     );
     if (go != true) return;
   }
-  // The last points of the day's route, while the sign-in still works.
-  await route.flush().timeout(const Duration(seconds: 5), onTimeout: () {});
+  // Recording ends here; the last points of the route go while the sign-in still works.
+  await route.stop().timeout(const Duration(seconds: 5), onTimeout: () {});
   await session.logout();
 }

@@ -382,8 +382,15 @@ class _CheckInScreenState extends ConsumerState<CheckInScreen> with FormSubmit, 
       setState(() => _localError = 'Wait for your location before checking in.');
       return;
     }
-    setState(() => _localError = null);
     final p = fix.position;
+    if (_storeHere && p.isMocked) {
+      setState(
+        () =>
+            _localError = 'Turn off mock location apps to pin the store, or switch off "The store is where I am now".',
+      );
+      return;
+    }
+    setState(() => _localError = null);
     String? t(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
     final queue = ref.read(checkinQueueProvider.notifier);
     final photo = _photo;
@@ -406,7 +413,11 @@ class _CheckInScreenState extends ConsumerState<CheckInScreen> with FormSubmit, 
       'store_landmark': ?t(_storeLandmark),
       'store_pincode': ?t(_storePincode),
       // The store pin is only ever the phone's real position.
-      if (_storeHere) ...{'store_latitude': p.latitude, 'store_longitude': p.longitude},
+      if (_storeHere) ...{
+        'store_latitude': p.latitude,
+        'store_longitude': p.longitude,
+        'store_is_mock_location': p.isMocked,
+      },
     };
     submit(
       (api) async {

@@ -51,11 +51,11 @@ Built so far:
 - Lead actions: call, log a call, add a note, change status or close with a reason, edit details, reassign, and add a walk-in lead. Each shows only when the user's permissions and the lead's state allow it.
 - Visits: today, upcoming and done lists; schedule, reschedule and cancel; check in with GPS distance to the shop, mock-location detection, a photo and the site assessment; check out as qualified, follow-up, not qualified or dropped.
 - Lead page with everything the CRM shows: stage and time in it, source and campaign, RCM and territory, calls made, consent, timeline, all sources, and a map of the lead and the proposed store with directions in Google Maps.
-- My day: start and end the working day with a real GPS fix (mock locations refused); while it runs the route is recorded, in the background too, and sent in batches that wait out a lost connection.
+- My day: start and end the working day with a real GPS fix (mock locations refused); while it runs the route is recorded, in the background too, and sent in batches that wait out a lost connection. Ending the day warns when part of the route is still on the phone.
 - Expenses: claims by station (HQ, Ex-HQ, Outstation) and type, travel mode and km, a receipt above a set amount; drafts are edited, then submitted for the manager's approval.
 - Leave: types set in the CRM, half days, days taken this year, a month calendar with leave marked by status, and cancelling before it starts.
 - Day plan with a map of today's stores and leads; store check-in and check-out with a summary; store tickets followed to resolution; a calendar of visits, callbacks, follow-ups, plans, leave and scheduled activities.
-- Coordinates only ever come from the phone's GPS; there are no typed or hand-picked locations.
+- Coordinates only ever come from the phone's GPS; there are no typed or hand-picked locations, and a shop can't be pinned from a mock location.
 - Live alerts while the app is open: a 15-second check refreshes what a new alert touched and shows a toast that opens it. Push notifications for a closed app, for staff and customers, are built in and turn on with the Firebase settings below.
 - Updates on Android: the app quietly checks GitHub Releases each time it opens or comes back to the front (at most every 15 minutes) and every 6 hours while it stays open. When a newer release is out it downloads the APK in the background, checks its SHA-256 against the release, then opens the update screen ready to install, once per release per launch (Home and Profile keep offering it). Offline or a failed download shows nothing; the next open tries again and reuses a finished download.
 - Profile tab with contact details, app version, a copyable device ID and sign out.

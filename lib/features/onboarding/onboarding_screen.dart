@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/icons/app_icon.dart';
+import '../../core/storage/list_pages.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/form.dart';
@@ -90,6 +91,7 @@ class OnboardingScreen extends ConsumerWidget {
                 ]
               : [
                   GroupedList(children: [for (final o in items) _OnboardingRow(onboarding: o)]),
+                  ...showMore(ref, tab.list),
                 ],
         ),
       ],

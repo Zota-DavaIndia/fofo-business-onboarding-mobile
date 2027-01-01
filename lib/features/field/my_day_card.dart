@@ -89,11 +89,11 @@ class _MyDayCardState extends ConsumerState<MyDayCard> {
       setState(() => _busy = true);
       final List<Colleague> team;
       try {
-        team = await ref.read(teamProvider.future);
-      } on ApiException catch (e) {
+        team = await fetchTeam(ref.read(apiClientProvider));
+      } catch (e) {
         if (mounted) {
           setState(() => _busy = false);
-          showSaveError(context, e);
+          showSaveError(context, e is ApiException ? e : "Couldn't load your team. Try again.");
         }
         return;
       }
@@ -110,7 +110,7 @@ class _MyDayCardState extends ConsumerState<MyDayCard> {
     try {
       final p = await _fix();
       if (p == null) return;
-      if (!start) await ref.read(dayTrackerProvider).flush();
+      if (!start && !await _routeSent()) return;
       final res = await ref
           .read(apiClientProvider)
           .post<Object?>(
@@ -136,9 +136,21 @@ class _MyDayCardState extends ConsumerState<MyDayCard> {
     }
   }
 
+  /// Sends the rest of the route before the day ends: the CRM takes no points after that. When some can't be
+  /// sent, the user decides.
+  Future<bool> _routeSent() async {
+    if (await ref.read(dayTrackerProvider).flush()) return true;
+    if (!mounted) return false;
+    final go = await showChoiceSheet<bool>(
+      context,
+      title: "Part of your route hasn't been sent yet. If you end your day now, it won't count in your distance.",
+      options: const [(false, 'Keep working and try later'), (true, 'End day anyway')],
+    );
+    return go == true && mounted;
+  }
+
   @override
   Widget build(BuildContext context) {
-    ref.watch(dayTrackingProvider);
     final c = context.colors;
     final today = ref.watch(todayProvider);
     final t = today.value;

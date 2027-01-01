@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.5.0] - 2027-01-01
+
+### Added
+
+- Long lists load in full or with Show more: leads, visits, onboardings, tickets and alerts.
+- Ending the day warns when part of the route hasn't been sent yet, and lets you keep working and try later.
+- A check-in waiting on a phone with too old an app says to update, with a link to do it.
+
+### Changed
+
+- A shop can't be pinned from a mock location: on the visit check-in, in store details and in My store.
+- A form can't be left while it is still sending.
+
+### Fixed
+
+- Sending owner documents again after a failed upload sends only what is left.
+- Payment amounts, expense rates and quantities keep their decimals when you edit them.
+- Route recording stops when you sign out, and starts again after a location error.
+- The next person to sign in on a phone never sees the last one's day or team.
+
 ## [1.4.0] - 2026-12-22
 
 ### Added

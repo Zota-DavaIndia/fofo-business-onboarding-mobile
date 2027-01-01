@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
@@ -8,6 +9,7 @@ import '../../core/auth/session.dart';
 import '../../core/format.dart';
 import '../../core/icons/app_icon.dart';
 import '../../core/masters.dart';
+import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/file_pick.dart';
@@ -19,6 +21,7 @@ import '../../core/widgets/signature_pad.dart';
 import '../../core/widgets/skeleton.dart';
 import '../../core/widgets/submit.dart';
 import '../../core/widgets/widgets.dart';
+import '../field/gps.dart';
 import 'onboarding.dart';
 
 final _panRe = RegExp(r'^[A-Z]{5}[0-9]{4}[A-Z]$');
@@ -244,6 +247,9 @@ class _StoreBasicsState extends ConsumerState<StoreBasicsScreen> with FormSubmit
   late String? _format = _s.format?.toLowerCase();
   late double? _lat = _s.latitude;
   late double? _lng = _s.longitude;
+
+  /// Whether the pin came from a mock location. Null for a pin the CRM already has.
+  bool? _mock;
   bool _locating = false;
   PickedFile? _storefront;
   final _err = <String, String>{};
@@ -262,13 +268,14 @@ class _StoreBasicsState extends ConsumerState<StoreBasicsScreen> with FormSubmit
   };
 
   @override
-  Map<String, Object?> draftChoices() => {'format': _format, 'lat': _lat, 'lng': _lng};
+  Map<String, Object?> draftChoices() => {'format': _format, 'lat': _lat, 'lng': _lng, 'mock': _mock};
 
   @override
   void restoreChoices(Map<String, dynamic> saved) {
     _format = saved['format'] as String?;
     _lat = (saved['lat'] as num?)?.toDouble();
     _lng = (saved['lng'] as num?)?.toDouble();
+    _mock = saved['mock'] as bool?;
   }
 
   @override
@@ -296,12 +303,14 @@ class _StoreBasicsState extends ConsumerState<StoreBasicsScreen> with FormSubmit
     if (!mounted) return;
     setState(() {
       _locating = false;
-      if (p != null) {
+      if (p != null && !p.isMocked) {
         _lat = p.latitude;
         _lng = p.longitude;
+        _mock = false;
       }
     });
     if (p == null) showSaveError(context, "Couldn't get your location. Check that location is on.");
+    if (p?.isMocked ?? false) showSaveError(context, mockPinMessage);
   }
 
   FutureProvider<OnboardingMasters> get _lists => onboardingMastersProvider(widget.onboarding.model ?? 'FOFO');
@@ -338,6 +347,7 @@ class _StoreBasicsState extends ConsumerState<StoreBasicsScreen> with FormSubmit
           'carpet_area_sqft': ?int.tryParse(_area.text.trim()),
           'latitude': _lat,
           'longitude': _lng,
+          'is_mock_location': ?_mock,
           'address': _t(_address),
           'pincode': _pincode.text.trim(),
           'city': ?_t(_city),
@@ -515,6 +525,14 @@ class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit, Fo
   final _err = <String, String>{};
   String _stage = '';
 
+  /// What the CRM already has from this form, so trying again after a failure sends only the rest.
+  final _uploaded = <String>{};
+  Map<String, Object?>? _ownerSent;
+
+  void _show(String stage) {
+    if (mounted) setState(() => _stage = stage);
+  }
+
   @override
   String get draftKey => 'owner-${widget.onboarding.id}';
 
@@ -545,7 +563,8 @@ class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit, Fo
     super.dispose();
   }
 
-  bool _hasFile(String type) => _doc(type).file != null || (_existing(type) != null && !_existing(type)!.rejected);
+  bool _hasFile(String type) =>
+      _doc(type).file != null || _uploaded.contains(type) || (_existing(type) != null && !_existing(type)!.rejected);
 
   void _save(List<DocType> types) {
     _err.clear();
@@ -572,27 +591,29 @@ class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit, Fo
     setState(() {});
     if (_err.isNotEmpty) return;
     final o = widget.onboarding;
-    submit((api) async {
-      setState(() => _stage = 'Saving owner details…');
-      await api.put<dynamic>(
-        '/onboardings/${o.id}/owner',
-        body: {
-          'owner_name': _t(_name),
-          'owner_mobile': _mobile.text.replaceAll(RegExp(r'\D'), ''),
-          'owner_email': ?_t(_email),
-          'owner_address': ?_t(_address),
-          'owner_pan': pan,
-          if (aadhaar.isNotEmpty) 'aadhaar': aadhaar,
-          'pharmacist_name': ?_t(_pharmacist),
-          'pharmacist_reg_no': ?_t(_pharmacistReg),
-        },
-      );
+    final owner = <String, Object?>{
+      'owner_name': _t(_name),
+      'owner_mobile': mobile,
+      'owner_email': ?_t(_email),
+      'owner_address': ?_t(_address),
+      'owner_pan': pan,
+      if (aadhaar.isNotEmpty) 'aadhaar': aadhaar,
+      'pharmacist_name': ?_t(_pharmacist),
+      'pharmacist_reg_no': ?_t(_pharmacistReg),
+    };
+    Future<Object?> send(ApiClient api) async {
+      // The CRM takes no owner details once the last document is in, only the documents' submit.
+      if (!mapEquals(owner, _ownerSent)) {
+        _show('Saving owner details…');
+        await api.put<dynamic>('/onboardings/${o.id}/owner', body: owner);
+        _ownerSent = owner;
+      }
       // Rejected ones last: the CRM closes the step for review as soon as none is left.
       bool wasRejected(DocType t) => _existing(t.type)?.rejected ?? false;
       for (final t in [...types.where((t) => !wasRejected(t)), ...types.where(wasRejected)]) {
         final d = _doc(t.type);
         if (d.file == null) continue;
-        setState(() => _stage = 'Uploading ${t.label}…');
+        _show('Uploading ${t.label}…');
         final id = await uploadFile(api, d.file!, 'document');
         await api.post<dynamic>(
           '/onboardings/${o.id}/documents',
@@ -604,9 +625,20 @@ class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit, Fo
           },
         );
         d.file = null;
+        _uploaded.add(t.type);
       }
-      setState(() => _stage = 'Sending for review…');
+      _show('Sending for review…');
       return api.post<dynamic>('/onboardings/${o.id}/owner-documents/submit');
+    }
+
+    submit((api) async {
+      try {
+        return await send(api);
+      } catch (_) {
+        // The onboarding under this form should show what did get through.
+        if (mounted && _uploaded.isNotEmpty) onboardingChanged(ref);
+        rethrow;
+      }
     }, done: 'Owner documents sent for review');
   }
 
@@ -640,7 +672,7 @@ class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit, Fo
                 label: 'Mobile',
                 keyboardType: TextInputType.phone,
                 maxLength: 10,
-                errorText: fieldError('owner_mobile'),
+                errorText: _err['owner_mobile'] ?? fieldError('owner_mobile'),
               ),
             ),
             const SizedBox(width: Space.md),
@@ -715,6 +747,7 @@ class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit, Fo
   List<Widget> _docFields(BuildContext context, DocType t) {
     final d = _doc(t.type);
     final ex = _existing(t.type);
+    final sent = _uploaded.contains(t.type);
     final optional = !t.required && t.alternative == null && t.alternativeFor == null;
     return [
       FileSlot(
@@ -725,7 +758,9 @@ class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit, Fo
         ].join(' '),
         file: d.file,
         locked: ex?.approved ?? false,
-        existingLabel: ex == null
+        existingLabel: sent
+            ? 'Uploaded'
+            : ex == null
             ? null
             : ex.rejected
             ? 'Rejected${ex.remarks == null ? '' : ': ${ex.remarks}'}'
@@ -734,7 +769,8 @@ class _OwnerDocsState extends ConsumerState<OwnerDocsScreen> with FormSubmit, Fo
           d.file = f;
           _err.remove('doc_${t.type}');
         }),
-        errorText: _err['doc_${t.type}'] ?? (ex?.rejected == true && d.file == null ? 'Upload a new copy.' : null),
+        errorText:
+            _err['doc_${t.type}'] ?? (ex?.rejected == true && d.file == null && !sent ? 'Upload a new copy.' : null),
       ),
       if (d.file != null && (t.needsNumber || t.needsExpiry))
         Row(
@@ -956,7 +992,10 @@ class _RecordPaymentState extends ConsumerState<RecordPaymentScreen> with FormSu
   Payment? get _p => widget.payment;
   late final _utr = TextEditingController(text: _p?.utr ?? '');
   late final _amount = TextEditingController(
-    text: _p != null ? _p!.amount.round().toString() : widget.fee?.toReport?.round().toString() ?? '',
+    text: switch (_p?.amount ?? widget.fee?.toReport) {
+      null => '',
+      final amount => editNumber(amount),
+    },
   );
   late final _payer = TextEditingController(text: _p?.payerName ?? widget.onboarding.name);
   final _account = TextEditingController();

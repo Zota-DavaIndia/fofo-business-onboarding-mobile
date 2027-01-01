@@ -18,6 +18,9 @@ class ApiException implements Exception {
   bool get isUnauthorized => status == 401;
   bool get isOffline => status == null;
 
+  /// This version of the app is older than the CRM allows.
+  bool get isOutdated => status == 426;
+
   /// No network, or the CRM itself is down: nothing was decided about the request.
   bool get isUnreachable => status == null || status! >= 500;
 
@@ -86,6 +89,37 @@ class ApiClient {
 
   Future<ApiResponse<T>> get<T>(String path, {Map<String, dynamic>? query}) =>
       _send(() => _dio.get<dynamic>(path, queryParameters: query));
+
+  /// A list the CRM sends in pages, as one response: its first [pages] pages, or all of it when null.
+  /// `meta` is the first page's, with `more` for whether the CRM has further rows.
+  Future<ApiResponse<Object?>> getPages(
+    String path, {
+    Map<String, dynamic>? query,
+    int? pages,
+    int perPage = 100,
+  }) async {
+    final rows = <Object?>[];
+    final seen = <Object>{};
+    // A row added meanwhile pushes another onto the next page: keep each one once.
+    void add(List<dynamic> page) => rows.addAll(
+      page.where((r) {
+        final id = r is Map ? r['id'] : null;
+        return id is! Object || seen.add(id);
+      }),
+    );
+    final all = {...?query, 'per_page': perPage};
+    final first = await get<List<dynamic>>(path, query: all);
+    add(first.data);
+    final last = (first.meta?['last_page'] as num?)?.toInt() ?? 1;
+    final upTo = [last, pages ?? _maxPages, _maxPages].reduce((a, b) => a < b ? a : b);
+    for (var page = 2; page <= upTo; page++) {
+      add((await get<List<dynamic>>(path, query: {...all, 'page': page})).data);
+    }
+    return ApiResponse(rows, {...?first.meta, 'more': upTo < last}, first.status);
+  }
+
+  /// Stops a list that would never end.
+  static const _maxPages = 50;
 
   Future<ApiResponse<T>> post<T>(String path, {Object? body}) => _send(() => _dio.post<dynamic>(path, data: body));
 

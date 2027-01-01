@@ -25,22 +25,35 @@ class DayTracker {
   StreamSubscription<Position>? _sub;
   Timer? _flushTimer;
   final _pending = <Map<String, Object?>>[];
-  bool _flushing = false;
+  Future<bool>? _sending;
+
+  /// Whether it should be recording: a [stop] while [start] is still getting ready wins.
+  bool _wanted = false;
+
+  /// The position stream reported an error (say, location is off) and may never give another point.
+  bool _broken = false;
 
   /// Whose points [_pending] holds; one user's route never goes out under another's sign-in.
   String? _account;
+  Future<void> _loaded = Future.value();
 
   bool get running => _sub != null;
 
   PhoneStore get _phone => _ref.read(phoneStoreProvider);
   static const _key = 'pings';
 
-  Future<void> _load() async {
-    final account = _ref.read(staffAccountProvider);
-    if (account == null || account == _account) return;
+  Future<void> _load() {
+    final account = _ref.mounted ? _ref.read(staffAccountProvider) : null;
+    if (account == null) return Future.value();
+    if (account == _account) return _loaded;
     _account = account;
     _pending.clear();
+    return _loaded = _read(account);
+  }
+
+  Future<void> _read(String account) async {
     final kept = (await _phone.read(account, PhoneStore.route, _key))?.data;
+    if (_account != account) return;
     if (kept is List) _pending.addAll(kept.whereType<Map<String, Object?>>());
     // Before 1.4 the points were in one file for everybody.
     try {
@@ -55,7 +68,7 @@ class DayTracker {
     }
   }
 
-  bool get _mine => _account != null && _ref.read(staffAccountProvider) == _account;
+  bool get _mine => _ref.mounted && _account != null && _ref.read(staffAccountProvider) == _account;
 
   Future<void> _save() async {
     if (!_mine) return;
@@ -66,8 +79,10 @@ class DayTracker {
 
   /// Starts recording if it isn't already. Safe to call on every app start.
   Future<void> start() async {
+    _wanted = true;
     await _load();
-    if (_sub != null) return;
+    if (_broken) await _cancel();
+    if (!_wanted || _sub != null || !_mine) return;
     final settings = switch (defaultTargetPlatform) {
       TargetPlatform.android => AndroidSettings(
         accuracy: LocationAccuracy.high,
@@ -91,7 +106,7 @@ class DayTracker {
       _ => const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 50),
     };
     try {
-      _sub = Geolocator.getPositionStream(locationSettings: settings).listen(_add, onError: (_) {});
+      _sub = Geolocator.getPositionStream(locationSettings: settings).listen(_add, onError: (_) => _broken = true);
     } catch (_) {
       _sub = null;
       return;
@@ -101,15 +116,23 @@ class DayTracker {
 
   /// Stops recording and sends what's left.
   Future<void> stop() async {
-    await _sub?.cancel();
-    _sub = null;
-    _flushTimer?.cancel();
-    _flushTimer = null;
+    _wanted = false;
+    await _cancel();
     await flush();
   }
 
+  Future<void> _cancel() async {
+    final sub = _sub;
+    _sub = null;
+    _broken = false;
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    await sub?.cancel();
+  }
+
   void _add(Position p) {
-    if (!_ref.mounted || !_mine) return;
+    _broken = false;
+    if (!_mine) return;
     _pending.add({
       'latitude': p.latitude,
       'longitude': p.longitude,
@@ -126,29 +149,35 @@ class DayTracker {
     if (_pending.length > 5000) _pending.removeRange(0, _pending.length - 5000);
   }
 
-  Future<void> flush() async {
-    if (!_ref.mounted || _flushing || _pending.isEmpty || !_mine) return;
-    _flushing = true;
-    final batch = List<Map<String, Object?>>.of(_pending.take(500));
-    try {
-      await _ref.read(apiClientProvider).post<Object?>('/attendance/pings', body: {'pings': batch});
+  /// Sends every point that waits, in batches. False when some are still on the phone.
+  Future<bool> flush() => _sending ??= _sendAll().whenComplete(() => _sending = null);
+
+  Future<bool> _sendAll() async {
+    await _load();
+    final account = _account;
+    var sent = false;
+    while (_mine && _pending.isNotEmpty) {
+      final batch = List<Map<String, Object?>>.of(_pending.take(500));
+      try {
+        await _ref.read(apiClientProvider).post<Object?>('/attendance/pings', body: {'pings': batch});
+        sent = true;
+      } on ApiException catch (e) {
+        // 409 (the day is over) or 422 (points the server won't take) will fail the same way every time,
+        // so drop the batch rather than resend it every two minutes.
+        if (e.status != 409 && e.status != 422) {
+          _trim();
+          break;
+        }
+      } catch (_) {
+        _trim(); // offline: keep them for the next try
+        break;
+      }
+      if (_account != account) break; // someone else signed in meanwhile
       _pending.removeRange(0, batch.length);
       await _save();
-      _ref.invalidate(todayProvider);
-    } on ApiException catch (e) {
-      // 409 (the day is over) or 422 (points the server won't take) will fail the same way every time,
-      // so drop the batch rather than resend it every two minutes.
-      if (e.status == 409 || e.status == 422) {
-        _pending.removeRange(0, batch.length);
-        await _save();
-      } else {
-        _trim();
-      }
-    } catch (_) {
-      _trim(); // offline: keep them for the next try
-    } finally {
-      _flushing = false;
     }
+    if (sent && _ref.mounted) _ref.invalidate(todayProvider);
+    return !_mine || _pending.isEmpty;
   }
 }
 
@@ -158,7 +187,7 @@ final dayTrackerProvider = Provider<DayTracker>((ref) {
   return t;
 });
 
-/// Keeps the tracker in step with the server's day: on while started, off otherwise.
+/// Keeps the tracker in step with the server's day: on while started, off otherwise. `FieldApp` listens to it.
 final dayTrackingProvider = Provider<void>((ref) {
   final can = ref.watch(sessionProvider).value?.can(Perm.attendanceMark) ?? false;
   final tracker = ref.watch(dayTrackerProvider);

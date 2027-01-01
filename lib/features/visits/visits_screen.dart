@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../../core/icons/app_icon.dart';
+import '../../core/storage/list_pages.dart';
 import '../../core/storage/saved_data.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
@@ -75,7 +76,9 @@ class VisitsScreen extends ConsumerWidget {
               ),
             ),
           ],
-          data: (list) => list.isEmpty ? [const SizedBox(height: Space.xl), _Empty(tab: tab)] : _days(context, list),
+          data: (list) => list.isEmpty
+              ? [const SizedBox(height: Space.xl), _Empty(tab: tab)]
+              : [..._days(context, list), if (tab == VisitsTab.done) ...showMore(ref, 'visits/${tab.name}')],
         ),
       ],
     );

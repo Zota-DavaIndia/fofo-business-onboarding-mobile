@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/app_theme.dart';
+import '../features/field/day_tracker.dart';
 import 'router.dart';
 import '../features/update/update_screen.dart';
 
@@ -11,6 +12,8 @@ class FieldApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Here, above every screen, so route recording also stops when the session ends on another tab.
+    ref.listen(dayTrackingProvider, (_, _) {});
     return MaterialApp.router(
       title: 'Davaindia Field Force',
       debugShowCheckedModeBanner: false,

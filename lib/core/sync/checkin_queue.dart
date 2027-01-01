@@ -236,6 +236,7 @@ class CheckinQueue extends Notifier<List<WaitingCheckin>> {
         await api.post<Object?>(item.path, body: {...item.body, 'photo_upload_id': ?item.uploadId});
         await _drop(account, item.id);
         if (_still(account)) {
+          ref.read(updateToSendProvider.notifier).set(false);
           for (final t in const [LiveTopic.leads, LiveTopic.visits, LiveTopic.field, LiveTopic.dashboard]) {
             ref.read(liveSignalProvider(t).notifier).bump();
           }
@@ -244,6 +245,11 @@ class CheckinQueue extends Notifier<List<WaitingCheckin>> {
       } on ApiException catch (e) {
         // Nothing was decided about the check-in itself: no network, signed out, or a new password is due.
         if (!_still(account) || e.isOffline || e.isUnauthorized) return false;
+        // Too old an app: it waits for the update, not for the user to try again.
+        if (e.isOutdated) {
+          ref.read(updateToSendProvider.notifier).set(true);
+          return false;
+        }
         if (e.status == 429 || _accountCodes.contains(e.code)) return false;
         if (e.isUnreachable || e.status == 408) return true;
         // The CRM deletes an upload nobody used within a day; send the photo again, once.
@@ -263,5 +269,15 @@ class CheckinQueue extends Notifier<List<WaitingCheckin>> {
 
   static const _accountCodes = {'account_blocked', 'device_blocked', 'device_not_approved', 'password_change_required'};
 }
+
+/// True once the CRM refused to take waiting check-ins from this version of the app.
+class UpdateToSend extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void set(bool v) => state = v;
+}
+
+final updateToSendProvider = NotifierProvider<UpdateToSend, bool>(UpdateToSend.new);
 
 final checkinQueueProvider = NotifierProvider<CheckinQueue, List<WaitingCheckin>>(CheckinQueue.new);

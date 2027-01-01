@@ -10,9 +10,13 @@ import '../../core/widgets/toast.dart';
 import '../../core/widgets/widgets.dart';
 import '../field/store_screen.dart';
 import '../leads/lead_detail_screen.dart';
+import '../update/update_screen.dart';
 
 /// Shown after a check-in made without a network.
 const checkinKeptMessage = "Saved on this phone. It will be sent when you're back online.";
+
+/// Shown when the CRM takes no check-ins from this version of the app.
+const updateToSendMessage = 'Your check-in is on this phone. Update the app to send it.';
 
 /// Why a check-out can't be kept for later: the CRM needs the visit it closes, and decides what comes next.
 const checkoutNeedsNetwork = "Check-out needs the network. What you wrote is kept; try again when you're back online.";
@@ -26,10 +30,14 @@ Future<void> sendWaitingCheckins(BuildContext context, WidgetRef ref, {bool byHa
     for (final i in await queue.ready)
       if (i.waiting) i.id: i,
   };
-  if (before.isEmpty) return;
+  if (before.isEmpty || !context.mounted) return;
+  final told = ref.read(updateToSendProvider);
   await queue.send();
   final after = await queue.ready;
-  if (context.mounted) _tell(context, before, after, byHand: byHand);
+  if (!context.mounted) return;
+  // On its own it says so once, not every time it tries.
+  final outdated = ref.read(updateToSendProvider) && (byHand || !told);
+  _tell(context, before, after, byHand: byHand, outdated: outdated);
 }
 
 void _tell(
@@ -37,6 +45,7 @@ void _tell(
   Map<String, WaitingCheckin> before,
   List<WaitingCheckin> after, {
   required bool byHand,
+  required bool outdated,
 }) {
   final left = {for (final i in after) i.id: i};
   final refused = [for (final id in before.keys) ?left[id]].where((i) => !i.waiting).toList();
@@ -49,6 +58,8 @@ void _tell(
     showToast(context, "Your check-in at ${i.name} wasn't accepted. ${i.refusal}", kind: ToastKind.error);
   } else if (sent.isNotEmpty) {
     showSaved(context, sent.length == 1 ? 'Check-in at ${sent.first.name} sent' : '${sent.length} check-ins sent');
+  } else if (outdated) {
+    showToast(context, updateToSendMessage, kind: ToastKind.error);
   } else if (byHand) {
     showToast(context, "Couldn't send it yet. It will be sent when you're back online.");
   }
@@ -85,7 +96,9 @@ class _WaitingCardState extends ConsumerState<_WaitingCard> {
       final queue = ref.read(checkinQueueProvider.notifier);
       await queue.retry(item.id);
       final after = await queue.ready;
-      if (mounted) _tell(context, {item.id: item}, after, byHand: true);
+      if (mounted) {
+        _tell(context, {item.id: item}, after, byHand: true, outdated: ref.read(updateToSendProvider));
+      }
     }
     if (mounted) setState(() => _busy = false);
   }
@@ -111,6 +124,7 @@ class _WaitingCardState extends ConsumerState<_WaitingCard> {
   @override
   Widget build(BuildContext context) {
     final i = widget.item;
+    final outdated = i.waiting && ref.watch(updateToSendProvider);
     final when = 'Checked in ${formatWhen(i.capturedAt.toLocal())}.';
     return AppCard(
       child: Column(
@@ -127,7 +141,9 @@ class _WaitingCardState extends ConsumerState<_WaitingCard> {
           ),
           const SizedBox(height: 2),
           Text(
-            i.waiting
+            outdated
+                ? '$when $updateToSendMessage'
+                : i.waiting
                 ? "$when It's on this phone and will be sent when you're back online. You can check out after that."
                 : '$when ${i.refusal}',
             style: context.text.label,
@@ -141,6 +157,8 @@ class _WaitingCardState extends ConsumerState<_WaitingCard> {
                 label: _busy ? 'Sending…' : (i.waiting ? 'Send now' : 'Try again'),
                 onTap: _busy ? () {} : _send,
               ),
+              if (outdated)
+                TextLink(label: 'Update the app', onTap: () => pushForm<void>(context, const UpdateScreen())),
               if (widget.canOpen) TextLink(label: 'Open', onTap: _open),
               if (!_busy) TextLink(label: 'Delete', onTap: _discard),
             ],

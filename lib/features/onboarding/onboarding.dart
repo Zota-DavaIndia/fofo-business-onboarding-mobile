@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/session.dart';
+import '../../core/storage/list_pages.dart';
 import '../../core/storage/saved_data.dart';
 import '../../core/sync/live_refresh.dart';
 import '../leads/lead.dart' show Activity, date, str;
@@ -568,6 +569,9 @@ enum OnboardingTab {
 
   final String query;
   final String label;
+
+  /// The name its pages go by, for `showMore`.
+  String get list => 'onboardings/$query';
 }
 
 class OnboardingTabNotifier extends Notifier<OnboardingTab> {
@@ -581,8 +585,10 @@ final onboardingTabProvider = NotifierProvider<OnboardingTabNotifier, Onboarding
 
 final onboardingsProvider = FutureProvider.autoDispose.family<List<Onboarding>, OnboardingTab>((ref, tab) async {
   ref.watch(liveSignalProvider(LiveTopic.onboarding));
-  final res = await ref.watch(apiClientProvider).get<List<dynamic>>('/onboardings', query: {'tab': tab.query});
-  return [for (final o in res.data) Onboarding.fromJson(o as Map<String, dynamic>)];
+  final pages = pagesOf(ref, tab.list);
+  final res = await ref.watch(apiClientProvider).getPages('/onboardings', query: {'tab': tab.query}, pages: pages);
+  pagesLoaded(ref, tab.list, res.meta);
+  return [for (final o in res.data as List) Onboarding.fromJson(o as Map<String, dynamic>)];
 });
 
 final onboardingProvider = FutureProvider.autoDispose.family<Onboarding, int>((ref, id) async {

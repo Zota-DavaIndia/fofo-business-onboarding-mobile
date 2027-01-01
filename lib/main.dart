@@ -5,5 +5,7 @@ import 'app/app.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const ProviderScope(child: FieldApp()));
+  // No automatic retries: a failed load shows its error at once with a way to try again, and `LiveRefresh`
+  // reloads everything when the network is back.
+  runApp(ProviderScope(retry: (_, _) => null, child: const FieldApp()));
 }

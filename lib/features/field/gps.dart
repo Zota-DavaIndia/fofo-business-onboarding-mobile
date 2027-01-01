@@ -3,6 +3,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/widgets/toast.dart';
 
+/// A shop is never pinned from a faked position.
+const mockPinMessage = 'Turn off mock location apps, then pin the shop again.';
+
 /// A real GPS fix for a check-in, asking for location access first.
 /// Null after telling the user what's wrong.
 Future<Position?> readFix(BuildContext context) async {
